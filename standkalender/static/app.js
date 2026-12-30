@@ -83,6 +83,17 @@ document.addEventListener('submit', e => {
   const f = e.target; if (!f.dataset.form) return;
   e.preventDefault(); guarded(() => F[f.dataset.form](f, e.submitter), f, $$('button[type=submit],button:not([type])', f));
 });
+/* Eigene Zeitfelder: <input type=time> richtet sich nach der Browsersprache und zeigt sonst AM/PM. */
+const timeIn = (name, v, label) => h`<input name="${name}" value="${v}" data-time required maxlength="5" inputmode="numeric" autocomplete="off" placeholder="HH:MM" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="Uhrzeit im 24-Stunden-Format, z. B. 09:00 oder 18:30" ${label && raw(`aria-label="${esc(label)}"`)}>`;
+/* Ergänzt Kurzformen: 9 → 09:00, 930 → 09:30, 18.30 → 18:30 */
+function fixTime(e) {
+  const m = e.value.trim().match(/^(\d{1,2})(?:[:.,h ]?(\d{2}))?$/);
+  if (m) e.value = `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
+}
+document.addEventListener('change', e => {
+  if (e.target.matches?.('[data-time]')) fixTime(e.target);
+  if (e.target.name === 'sd') { const ed = e.target.form.elements.ed; if (ed.value < e.target.value) ed.value = e.target.value; }
+});
 const val = (f, n) => f.elements[n]?.value ?? '';
 
 function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML = content; if (!dlg.open) dlg.showModal(); }
@@ -256,7 +267,7 @@ function eventForm(e) {
   const from = e ? e.start : `${S.day}T${x.from}`, to = e ? e.end : `${S.day}T${hm(Math.min(mins(x.from) + 120, mins(x.to)))}`;
   open(h`<form class="col" data-form="event" data-id="${e?.id}"><h2>${e ? 'Termin bearbeiten' : 'Neuer Termin'}</h2><label>Titel<input name="title" required maxlength="200" value="${e?.title}"></label>
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label>
-  <label>Beginn<input type="datetime-local" name="start" required value="${from}"></label><label>Ende<input type="datetime-local" name="end" required value="${to}"></label>
+  ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}<input type="date" name="${k}d" required value="${v.slice(0, 10)}"></label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich<input type="date" name="until" value="${add(S.day, 84)}"></label></div>`}
   <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="close">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
@@ -269,7 +280,7 @@ A.event = d => {
 A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await V.kalender(); };
 F.event = async f => {
   const d = formData(f), id = f.dataset.id;
-  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = d.start.slice(0, 16); d.end = d.end.slice(0, 16);
+  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = `${d.sd}T${d.st}`; d.end = `${d.ed}T${d.et}`;
   try { await api(id ? 'PUT' : 'POST', id ? 'events/' + id : 'events', { ...d, force: f.dataset.force === '1' }); } catch (e) {
     if (!e.data?.conflicts) throw e;
     $('button.p', f).textContent = 'Trotzdem speichern'; f.dataset.force = '1';
@@ -297,7 +308,7 @@ V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
   page(h`<div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten.</p></div><form class="col" data-form="stands"><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Stände speichern</button><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
-  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label><input type="time" name="f${i}" value="${x.from}" required aria-label="${WDL[i]} von"><input type="time" name="t${i}" value="${x.to}" required aria-label="${WDL[i]} bis"></div>`)}</div>
+  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}</div>`)}</div>
   <label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
   drawStands();
 };
@@ -309,7 +320,10 @@ A.addStand = () => { readStands(); let n = S.list.length + 1; while (S.list.some
 A.moveStand = d => { readStands(); const [x] = S.list.splice(+d.i, 1); S.list.splice(+d.i + +d.n, 0, x); drawStands(); };
 A.rmStand = async d => { readStands(); const s = S.list[d.i]; if (s.id && s.events && !await ask(`${s.name} löschen?`, `Mit dem Speichern werden auch ${s.events} Termine und alle Anfragen dieses Standes gelöscht. Zum Ausblenden genügt es, den Haken bei „Aktiv“ zu entfernen.`, 'Zum Löschen vormerken')) return; if (s.id) S.gone.push(s.id); S.list.splice(+d.i, 1); drawStands(); };
 F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands: S.list.map(({ id, name, active }) => ({ id, name, active })), confirm_delete: S.gone }); toast('Stände gespeichert'); await V.staende(); };
-F.booking = async f => { const d = formData(f); await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days, hours: WD.map((_, i) => ({ open: d['o' + i], from: d['f' + i], to: d['t' + i] })) }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.staende(); };
+F.booking = async f => {
+  const d = formData(f), bad = WDL.find((_, i) => d['f' + i] >= d['t' + i]);
+  if (bad) throw new ApiError({ error: `${bad}: Das Ende muss nach dem Beginn liegen.` }, 400);
+  await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days, hours: WD.map((_, i) => ({ open: d['o' + i], from: d['f' + i], to: d['t' + i] })) }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.staende(); };
 
 V.benutzer = async () => {
   const seq = S.seq, l = (await api('GET', 'admin/users')).users; if (seq !== S.seq) return;
@@ -356,7 +370,7 @@ V.system = async () => {
   const seq = S.seq, d = await api('GET', 'admin/system'); if (seq !== S.seq) return; S.sys = d; const m = d.smtp;
   page(h`<div class="set"><section class="col"><h3>Update</h3><div class="col" id="upd">${updateBox(d.update)}</div></section>
   <section class="col"><h3>Backup</h3>${d.backup_error && h`<p class="err">Das letzte automatische Backup ist fehlgeschlagen (${d.backup_error}).</p>`}${!d.backup_password && h`<p class="note">Lege ein Backup-Passwort fest. Ohne dieses Passwort lassen sich Backups nur auf diesem Server wieder einspielen.</p>`}
-  <form class="col" data-form="backup"><div class="two"><label>Täglich um<input type="time" name="time" required value="${d.backup_time}"></label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><label>${d.backup_password ? 'Neues Backup-Passwort (leer lassen, um es zu behalten)' : 'Backup-Passwort'}<input type="password" name="password" minlength="10" autocomplete="new-password"></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
+  <form class="col" data-form="backup"><div class="two"><label>Täglich um${timeIn('time', d.backup_time)}</label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><label>${d.backup_password ? 'Neues Backup-Passwort (leer lassen, um es zu behalten)' : 'Backup-Passwort'}<input type="password" name="password" minlength="10" autocomplete="new-password"></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
   <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen">${icon('x')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen an alle ${d.users.length} Benutzer und an die weiteren Empfänger.</p></div>${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
   <form class="col" data-form="mail"><label>Weitere Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort<input name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"></label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>

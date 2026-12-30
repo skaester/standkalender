@@ -1,4 +1,9 @@
 # Änderungen
 
+## 1.0.1
+- Uhrzeiten werden immer im 24-Stunden-Format angezeigt, unabhängig von der Browsersprache
+- Kurzformen wie 9 oder 1830 werden ergänzt
+- Bei falschen Öffnungszeiten wird der betroffene Wochentag genannt
+
 ## 1.0.0
 - Erste Version
