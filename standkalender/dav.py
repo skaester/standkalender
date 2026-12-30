@@ -93,11 +93,11 @@ class Storage(BaseStorage):
 
     def move(self, item, to_collection, to_href):
         with db.tx():
-            row = db.one("SELECT external FROM events WHERE stand_id=? AND href=?", item.collection.stand["id"], item.href)
+            row = db.one("SELECT external, signup, persons FROM events WHERE stand_id=? AND href=?", item.collection.stand["id"], item.href)
             item.collection.delete(item.href)
             to_collection.upload(to_href, item)
-            db.run("UPDATE events SET external=? WHERE stand_id=? AND href=?", row["external"],
-                   to_collection.stand["id"], to_href)
+            db.run("UPDATE events SET external=?, signup=?, persons=? WHERE stand_id=? AND href=?", row["external"],
+                   row["signup"], row["persons"], to_collection.stand["id"], to_href)
 
     def create_collection(self, href, items=None, props=None):
         # Den Benutzerbereich legt Radicale beim Anmelden "an"; er besteht hier immer schon.

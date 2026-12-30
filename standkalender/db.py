@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -38,6 +38,7 @@ CREATE TABLE outbox(id INTEGER PRIMARY KEY, rcpt TEXT NOT NULL, subject TEXT NOT
 DAY = {"open": True, "from": "09:00", "to": "19:00"}
 DEFAULTS = {
     "org": "Standkalender",
+    "colors": None,  # None = Standardfarben aus style.css
     "hours": [dict(DAY) for _ in range(7)],
     "max_days": 365,
     "retention_days": 30,
@@ -101,6 +102,13 @@ def migrate():
             _conn.execute("ALTER TABLE requests ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
         if v < 3:
             _conn.execute("ALTER TABLE outbox ADD COLUMN html TEXT NOT NULL DEFAULT ''")
+        if v < 4:
+            # whole: Anfrage gilt für die ganze Schießzeit. signup: daraus entstandene Anmeldung.
+            _conn.execute("ALTER TABLE requests ADD COLUMN whole INTEGER NOT NULL DEFAULT 0")
+            _conn.execute("ALTER TABLE events ADD COLUMN signup INTEGER NOT NULL DEFAULT 0")
+            _conn.execute("ALTER TABLE events ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
+            _conn.execute("CREATE TABLE closures(id INTEGER PRIMARY KEY, first TEXT NOT NULL, last TEXT NOT NULL, "
+                          "title TEXT NOT NULL, public INTEGER NOT NULL DEFAULT 0, stands TEXT)")  # stands NULL = alle
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

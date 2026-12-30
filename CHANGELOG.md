@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.2.0
+- Öffentliche Anfragen gelten für die ganze Schießzeit, eine Uhrzeit ist nicht mehr wählbar. Mehrere Gruppen am selben Tag sind möglich, intern steht die Summe der Personen.
+- Neuer Tab „Urlaub“ für Schließzeiten, auf Wunsch mit öffentlicher Bezeichnung
+- Buchbare Stände je Wochentag einstellbar
+- Klick auf ein Datum im internen Kalender öffnet ein Fenster mit Terminen und offenen Anfragen
+- Farben für Frei, Teilweise belegt und Ausgebucht einstellbar, getrennt für helles und dunkles Design
+- Uhrzeiten mit Auswahlliste, automatischem Doppelpunkt und Pfeiltasten; Öffnungszeiten für alle Tage übernehmen
+- Auge zum Anzeigen von Passwörtern, roter Mülleimer zum Löschen von Backups und Ständen
+
 ## 1.1.0
 - Anfragen lassen sich direkt aus der E-Mail bestätigen oder ablehnen, der Termin wird dabei eingetragen
 

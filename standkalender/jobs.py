@@ -63,9 +63,7 @@ def cleanup():
     for e in db.all("SELECT * FROM events WHERE external=1 AND recurring=0 AND end<?", old):
         text = events.build("Externe Buchung", "", dt.datetime.fromisoformat(e["start"]),
                             dt.datetime.fromisoformat(e["end"]))
-        with db.tx():
-            db.run("DELETE FROM events WHERE id=?", e["id"])
-            events.save(e["stand_id"], e["href"], text, external=2)
+        events.save(e["stand_id"], e["href"], text, external=2)
 
 
 def daily_backup():

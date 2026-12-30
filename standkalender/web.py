@@ -310,7 +310,7 @@ def stands_public():
 def public_config():
     today = events.now().date()
     return ok(org=db.get("org"), stands=stands_public(), hours=db.get("hours"), today=today.isoformat(),
-              first=first_day().isoformat(),
+              first=first_day().isoformat(), colors=db.get("colors"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -321,7 +321,7 @@ def default_privacy():
             f"Wie lange wir sie speichern\nKontaktdaten löschen wir {db.get('retention_days')} Tage nach dem Termin, "
             f"abgelehnte Anfragen nach {db.get('retention_rejected_days')} Tagen. In verschlüsselten Backups können sie "
             f"bis zu deren Löschung enthalten sein.\n\nWas öffentlich ist\nDer öffentliche Kalender zeigt nur, ob ein "
-            f"Stand frei, teilweise belegt oder ausgebucht ist.\n\nCookies und Dienste\nWir setzen kein Tracking ein und "
+            f"Stand frei, teilweise belegt, ausgebucht oder geschlossen ist.\n\nCookies und Dienste\nWir setzen kein Tracking ein und "
             f"laden keine Inhalte von anderen Anbietern. Ein Cookie wird nur bei der internen Anmeldung gesetzt.\n\n"
             f"Deine Rechte\nDu kannst Auskunft, Berichtigung und Löschung deiner Daten verlangen und dich bei einer "
             f"Datenschutzaufsichtsbehörde beschweren.")
@@ -359,7 +359,9 @@ def public_month():
     month = request.args.get("month") or next_month(s["id"])
     first, count = month_arg(month)
     # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
-    return ok(month=month, days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
+    shut = [{k: c[k] for k in ("first", "last", "title")} for c in events.closures(first, first + dt.timedelta(days=count - 1))
+            if c["public"] and (c["stands"] is None or s["id"] in c["stands"])]
+    return ok(month=month, closures=shut, days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
 
 
 @app.post("/api/public/requests")
@@ -371,7 +373,7 @@ def public_request():
     if throttle.blocked(ip, 5, 3600) or throttle.blocked("req", 60, 3600):
         raise Err("Zu viele Anfragen. Bitte später erneut versuchen.", 429)
     s = stand(d.get("stand"), active=True)
-    start, end = span(d)
+    day = date(d.get("date"))
     name, message = text(d, "name", "Name", 100), text(d, "message", "Nachricht", 1000, need=False)
     persons = number(d, "persons", 1, 99, "Anzahl der Personen")
     mail = email(d.get("email"))
@@ -380,21 +382,19 @@ def public_request():
         raise Err("Bitte eine gültige Telefonnummer eingeben.")
     if d.get("consent") is not True:
         raise Err("Bitte der Speicherung deiner Angaben zustimmen.")
-    now, day = events.now(), start.date()
-    if start <= now or day > now.date() + dt.timedelta(days=db.get("max_days")):
-        raise Err("Dieser Zeitraum kann nicht angefragt werden.")
+    now = events.now()
+    if not first_day() <= day <= now.date() + dt.timedelta(days=db.get("max_days")):
+        raise Err("Dieser Tag kann nicht angefragt werden.")
     if events.days([s["id"]], day, 1)[s["id"]][day.isoformat()]["status"] not in ("free", "partial"):
         raise Err("Dieser Tag kann nicht mehr angefragt werden.", 409)
-    _, lo, hi = events.day_hours(day)
-    if start < lo or end > hi:
-        raise Err(f"Bitte eine Zeit zwischen {lo:%H:%M} und {hi:%H:%M} Uhr wählen.")
+    _, start, end = events.day_hours(day)  # Die Uhrzeit ist nicht wählbar, es gilt die ganze Schießzeit.
     throttle.fail(ip)
     throttle.fail("req")
-    rid = db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons) "
-           "VALUES(?,?,?,?,?,?,?,?,?)", s["id"],
+    rid = db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons,whole) "
+           "VALUES(?,?,?,?,?,?,?,?,?,1)", s["id"],
            start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT), persons).lastrowid
     # Kontaktdaten stehen absichtlich nicht in der Benachrichtigung.
-    notify_new(db.one("SELECT * FROM requests WHERE id=?", rid), when(s, start, end, persons),
+    notify_new(db.one("SELECT * FROM requests WHERE id=?", rid), when(s, start, end, persons, True),
                f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}")
     return ok()
 
@@ -462,10 +462,12 @@ def by_token(token):
 @app.post("/api/decision")
 def decision_info():
     r = by_token(body().get("token"))
-    at = [dt.datetime.fromisoformat(r[k]) for k in ("start", "end")]
+    start, end = req_span(r)
+    info = day_of(r)
     # Ohne Anmeldung keine Kontaktdaten und keine fremden Termine, nur der Hinweis auf eine Überschneidung.
-    return ok(**{k: r[k] for k in ("stand", "start", "end", "persons", "status")},
-              conflict=r["status"] == "open" and bool(events.between([r["stand_id"]], *at)))
+    return ok(**{k: r[k] for k in ("stand", "persons", "status", "whole")}, start=start.strftime(events.FMT),
+              end=end.strftime(events.FMT), warning=warning(r) if r["status"] == "open" else "",
+              day_groups=info["groups"], day_persons=info["persons"])
 
 
 @app.post("/api/decision/<action>")
@@ -484,8 +486,29 @@ def people(n):
     return "" if not n else "1 Person" if n == 1 else f"{n} Personen"
 
 
-def when(s, start, end, persons):
-    return (f"{s['name']}\n{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}, {start:%H:%M} bis {end:%H:%M} Uhr"
+def req_span(r):
+    """Zeitraum einer Anfrage. Ohne eigene Uhrzeit gilt die aktuell eingestellte Schießzeit des Tages."""
+    start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
+    return events.day_hours(start.date())[1:] if r["whole"] else (start, end)
+
+
+def day_of(r):
+    day = r["start"][:10]
+    return events.days([r["stand_id"]], dt.date.fromisoformat(day), 1)[r["stand_id"]][day]
+
+
+def warning(r):
+    """Hinweis vor dem Bestätigen, ohne Angaben zu anderen Terminen."""
+    if day_of(r)["status"] == "closed":
+        return "An diesem Tag ist der Stand geschlossen."
+    if not r["whole"] and events_at(r["stand_id"], *req_span(r)):
+        return "Zu dieser Zeit gibt es auf dem Stand schon einen Termin."
+    return ""
+
+
+def when(s, start, end, persons, whole=False):
+    return (f"{s['name']}\n{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}, "
+            f"{'Schießzeit ' if whole else ''}{start:%H:%M} bis {end:%H:%M} Uhr"
             + (f"\n{people(persons)}" if persons else ""))
 
 
@@ -604,7 +627,9 @@ def calendar():
     ids = [s["id"] for s in stands]
     return ok(stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
               events=events.between(ids, begin, begin + dt.timedelta(days=count)), today=events.now().date().isoformat(),
-              open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"])
+              open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
+              requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", first.isoformat(),
+                                    (first + dt.timedelta(days=count)).isoformat()))
 
 
 @app.put("/api/day")
@@ -626,8 +651,13 @@ def set_day():
     return ok()
 
 
+def events_at(sid, start, end, skip=None):
+    """Termine mit eigener Uhrzeit. Anmeldungen für die ganze Schießzeit gelten nicht als Überschneidung."""
+    return [e for e in events.between([sid], start, end, skip) if not e["signup"]]
+
+
 def clash(sid, start, end, force, skip=None):
-    found = events.between([sid], start, end, skip)
+    found = events_at(sid, start, end, skip)
     if found and force is not True:
         raise Err("Zu dieser Zeit ist der Stand schon belegt.", 409, conflicts=[
             {k: e[k] for k in ("title", "start", "end")} for e in found[:5]])
@@ -665,7 +695,8 @@ def edit_event(eid):
     start, end = span(d)
     title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
     with db.tx():
-        clash(s["id"], start, end, d.get("force"), skip=eid)
+        if not e["signup"]:
+            clash(s["id"], start, end, d.get("force"), skip=eid)
         cal = events.build(title, note, start, end, old=e["ical"])
         if s["id"] != e["stand_id"]:
             db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
@@ -700,13 +731,19 @@ def ics_out(sid):
 @app.get("/api/requests")
 @need()
 def requests_list():
-    rows = db.all("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id "
-                  "ORDER BY r.status<>'open', r.start")
+    return ok(requests=request_rows("1"))
+
+
+def request_rows(where, *args):
+    rows = db.all(f"SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE {where} "
+                  "ORDER BY r.status<>'open', r.start", *args)
     for r in rows:
         if r["status"] == "open":
-            at = [dt.datetime.fromisoformat(r[k]) for k in ("start", "end")]
-            r["conflicts"] = [{k: e[k] for k in ("title", "start", "end")} for e in events.between([r["stand_id"]], *at)]
-    return ok(requests=rows)
+            at, info = req_span(r), day_of(r)
+            r["start"], r["end"] = (x.strftime(events.FMT) for x in at)
+            r["conflicts"] = [{k: e[k] for k in ("title", "start", "end")} for e in events_at(r["stand_id"], *at)]
+            r |= {"day_status": info["status"], "day_groups": info["groups"], "day_persons": info["persons"]}
+    return rows
 
 
 @app.post("/api/requests/<int:rid>/<action>")
@@ -722,14 +759,18 @@ def settle(rid, action, force):
         r = fetch("requests", rid)
         if r["status"] != "open":
             raise Err("Diese Anfrage wurde schon bearbeitet.", 409)
-        start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
+        start, end = req_span(r)
         if action == "confirm":
-            clash(r["stand_id"], start, end, force)
+            if day_of(r)["status"] == "closed" and force is not True:
+                raise Err("An diesem Tag ist der Stand geschlossen.", 409, conflicts=[])
+            if not r["whole"]:
+                clash(r["stand_id"], start, end, force)
             # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
-            events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1)
+            events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
+                          signup=r["whole"], persons=r["persons"])
         db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
                events.now().strftime(events.FMT), rid)
-    org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"])
+    org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"], r["whole"])
     if action == "confirm":
         jobs.queue(r["email"], f"Termin bestätigt: {start:%d.%m.%Y}",
                    f"Guten Tag {r['name']},\n\ndein Termin ist bestätigt.\n\n{info}\n\n{org}\n")
@@ -744,6 +785,71 @@ def settle(rid, action, force):
 def del_request(rid):
     fetch("requests", rid)
     db.run("DELETE FROM requests WHERE id=?", rid)
+    return ok()
+
+
+# --- Schließzeiten ---------------------------------------------------------------------------------------------------
+
+def affected(c):
+    """Termine und offene Anfragen, die in eine Schließzeit fallen."""
+    first, last = dt.date.fromisoformat(c["first"]), dt.date.fromisoformat(c["last"])
+    names = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM stands WHERE active=1")}
+    ids = [i for i in names if c["stands"] is None or i in c["stands"]]
+    begin = dt.datetime.combine(first, dt.time())
+    found = events.between(ids, begin, dt.datetime.combine(last, dt.time()) + dt.timedelta(days=1))
+    return {"events": [{k: e[k] for k in ("title", "start", "end")} | {"stand": names[e["stand_id"]]} for e in found[:100]],
+            "requests": [{"title": r["name"], "start": r["start"], "end": r["end"], "stand": r["stand"]}
+                         for r in request_rows("r.status='open' AND r.start>=? AND r.start<?", c["first"],
+                                               (last + dt.timedelta(days=1)).isoformat()) if r["stand_id"] in ids]}
+
+
+def closure_body():
+    d = body()
+    first, last, title = date(d.get("first")), date(d.get("last")), text(d, "title", "Bezeichnung", 80)
+    if last < first:
+        raise Err("Das Ende darf nicht vor dem Beginn liegen.")
+    if (last - first).days > 400:
+        raise Err("Der Zeitraum ist zu lang.")
+    ids = d.get("stands")
+    if ids is not None:
+        if not isinstance(ids, list) or not ids:
+            raise Err("Bitte mindestens einen Stand auswählen.")
+        ids = sorted({stand(i)["id"] for i in ids})
+    return (first.isoformat(), last.isoformat(), title, int(d.get("public") is True), json.dumps(ids) if ids else None)
+
+
+def closure_ok(cid):
+    c = fetch("closures", cid)
+    return ok(id=cid, affected=affected(c | {"stands": json.loads(c["stands"]) if c["stands"] else None}))
+
+
+@app.get("/api/closures")
+@need()
+def closures_list():
+    rows = events.closures(dt.date(2000, 1, 1), dt.date(2100, 12, 31))
+    return ok(today=events.now().date().isoformat(), stands=stands_public(),
+              closures=[c | ({"affected": affected(c)} if c["last"] >= events.now().date().isoformat() else {}) for c in rows])
+
+
+@app.post("/api/closures")
+@need()
+def closure_add():
+    return closure_ok(db.run("INSERT INTO closures(first,last,title,public,stands) VALUES(?,?,?,?,?)", *closure_body()).lastrowid)
+
+
+@app.put("/api/closures/<int:cid>")
+@need()
+def closure_edit(cid):
+    fetch("closures", cid)
+    db.run("UPDATE closures SET first=?, last=?, title=?, public=?, stands=? WHERE id=?", *closure_body(), cid)
+    return closure_ok(cid)
+
+
+@app.delete("/api/closures/<int:cid>")
+@need()
+def closure_del(cid):
+    fetch("closures", cid)
+    db.run("DELETE FROM closures WHERE id=?", cid)
     return ok()
 
 
@@ -801,6 +907,14 @@ def save_stands():
             raise Err("Die Liste wurde zwischenzeitlich geändert. Bitte neu laden.", 409)
         for sid in gone:
             db.run("DELETE FROM stands WHERE id=?", sid)
+            for c in db.all("SELECT id, stands FROM closures WHERE stands IS NOT NULL"):
+                rest = [i for i in json.loads(c["stands"]) if i != sid]
+                if rest:
+                    db.run("UPDATE closures SET stands=? WHERE id=?", json.dumps(rest), c["id"])
+                else:  # Eine leere Liste darf nicht zu "alle Stände" werden.
+                    db.run("DELETE FROM closures WHERE id=?", c["id"])
+        # Nummern können neu vergeben werden, deshalb gelöschte Stände auch bei den Wochentagen austragen.
+        db.put("hours", [h | {"off": [i for i in h.get("off", ()) if i not in gone]} for h in db.get("hours")])
         for i, (r, n) in enumerate(zip(rows, names)):
             if r.get("id") is None:
                 db.run("INSERT INTO stands(name, position, active) VALUES(?,?,?)", n, i, int(bool(r.get("active"))))
@@ -815,14 +929,14 @@ def save_stands():
 def save_booking():
     d = body()
     org, days = text(d, "org", "Name", 80), number(d, "max_days", 1, 1095, "Tage im Voraus")
-    hours = d.get("hours")
+    hours, known = d.get("hours"), {s["id"] for s in db.all("SELECT id FROM stands")}
     try:
         assert len(hours) == 7
         clean = []
         for h in hours:
             a, b = (dt.time.fromisoformat(h[k]).strftime("%H:%M") for k in ("from", "to"))
             assert a < b
-            clean.append({"open": h["open"] is True, "from": a, "to": b})
+            clean.append({"open": h["open"] is True, "from": a, "to": b, "off": sorted(known & set(h.get("off") or []))})
     except (AssertionError, KeyError, TypeError, ValueError):
         raise Err("Bitte die Öffnungszeiten prüfen. Das Ende muss nach dem Beginn liegen.") from None
     with db.tx():
@@ -943,6 +1057,20 @@ def save_privacy():
         for k, v in vals.items():
             db.put(k, v)
     jobs.wake.set()
+    return ok()
+
+
+@app.put("/api/admin/colors")
+@need("admin")
+def save_colors():
+    c = body().get("colors")
+    if c is not None:
+        try:
+            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full")} for m in ("light", "dark")}
+            assert all(re.fullmatch(r"#[0-9a-f]{6}", v) for m in c.values() for v in m.values())
+        except (AssertionError, AttributeError, KeyError, TypeError):
+            raise Err("Ungültige Farbe.") from None
+    db.put("colors", c)
     return ok()
 
 

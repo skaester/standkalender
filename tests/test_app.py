@@ -54,7 +54,7 @@ def monday():
 
 
 def req(day, **kw):
-    return {"stand": 1, "start": f"{day}T10:00", "end": f"{day}T12:00", "name": "Max Muster", "email": "max@example.org",
+    return {"stand": 1, "date": day if isinstance(day, str) else day.isoformat(), "name": "Max Muster", "email": "max@example.org",
             "phone": "+49 151 5550142", "message": "Hallo", "consent": True, "persons": 4} | kw
 
 
@@ -95,7 +95,6 @@ def test_weekdays_configurable():
     a.api("PUT", "admin/booking", {"org": "Verein", "max_days": 100, "hours": hours})
     assert pub(day) == "closed" and pub(day + dt.timedelta(days=1)) == "free"
     C().api("POST", "public/requests", req(day), code=409)
-    C().api("POST", "public/requests", req(day + dt.timedelta(days=1), start=f"{day + dt.timedelta(days=1)}T09:00"), code=400)
     hours[2]["to"] = "09:00"
     a.api("PUT", "admin/booking", {"org": "Verein", "max_days": 100, "hours": hours}, code=400)
 
@@ -123,8 +122,7 @@ def test_request_flow_and_recipients(monkeypatch):
     a.api("POST", "events", ev(day, "11:00", "13:00"))
     r = a.api("GET", "requests")["requests"][0]
     assert r["conflicts"][0]["title"] == "Geheim"
-    assert a.api("POST", "requests/1/confirm", {}, code=409)["conflicts"]
-    a.api("POST", "requests/1/confirm", {"force": True})
+    a.api("POST", "requests/1/confirm", {})  # Anmeldung für die ganze Schießzeit, keine Überschneidung
     a.api("POST", "requests/1/confirm", {"force": True}, code=409)
     e = db.one("SELECT * FROM events WHERE external=1")
     assert all("4 Personen" in m["body"] for m in db.all("SELECT * FROM outbox"))
@@ -142,8 +140,8 @@ def test_request_flow_and_recipients(monkeypatch):
 
 
 @pytest.mark.parametrize("bad", [{"email": "x"}, {"email": "a@b.de\nBcc: c@d.de"}, {"phone": "abc"}, {"name": ""},
-                                 {"consent": False}, {"stand": 9}, {"start": "2020-01-01T10:00", "end": "2020-01-01T11:00"},
-                                 {"end": "x"}, {"name": 5}, {"persons": 0}, {"persons": "4"}, {"persons": 100}, {"persons": None}])
+                                 {"consent": False}, {"stand": 9}, {"date": "2020-01-01"},
+                                 {"date": "x"}, {"date": None}, {"date": "2099-01-01"}, {"name": 5}, {"persons": 0}, {"persons": "4"}, {"persons": 100}, {"persons": None}])
 def test_request_validation(bad):
     r = C().open("/api/public/requests", method="POST", json=req(monday(), **bad), headers={"X-Standkalender": "1"})
     assert r.status_code in (400, 404) and not db.all("SELECT * FROM requests")
@@ -328,13 +326,14 @@ def test_decide_from_mail():
     # Ansehen ändert nichts und verrät nichts
     assert C().open("/anfrage").status_code == 200
     info = C().api("POST", "decision", {"token": tok})
-    assert info["status"] == "open" and not info["conflict"] and "Muster" not in str(info) and "max@" not in str(info)
+    assert info["status"] == "open" and not info["warning"] and "Muster" not in str(info) and "max@" not in str(info)
     for bad in ("", "x", tok[:-2] + "aa", None, 5, ["x"]):
         C().api("POST", "decision/confirm", {"token": bad}, code=404)
     C().api("POST", "decision/loeschen", {"token": tok}, code=404)
-    a.api("POST", "events", ev(day, "11:00", "13:00"))
+    db.run("INSERT INTO day_status VALUES(1,?,'closed')", day.isoformat())
+    assert "geschlossen" in C().api("POST", "decision", {"token": tok})["warning"]
     r = C().api("POST", "decision/confirm", {"token": tok}, code=409)
-    assert r["conflict"] and "Geheim" not in str(r)
+    assert r["conflict"]
     C().api("POST", "decision/confirm", {"token": tok, "force": True})
     assert db.one("SELECT * FROM events WHERE external=1")["title"] == "Max <Muster>"
     C().api("POST", "decision/reject", {"token": tok}, code=409)
@@ -373,3 +372,93 @@ def test_mail_has_both_formats(monkeypatch):
     kinds = {m["To"]: [p.get_content_type() for p in m.walk()] for m in sent}
     assert kinds == {"admin@example.org": ["multipart/alternative", "text/plain", "text/html"],
                      "extra@example.org": ["text/plain"]}
+
+
+def close(a, first, last, **kw):
+    return a.api("POST", "closures", {"first": first.isoformat(), "last": last.isoformat(), "title": "Sommerferien",
+                                      "public": False, "stands": None} | kw)
+
+
+def test_whole_day_signups():
+    a, day = user(), monday()
+    for n in (4, 8):
+        C().api("POST", "public/requests", req(day, persons=n, start=f"{day}T11:00", end=f"{day}T11:30"))
+    lo, hi = (x.strftime(events.FMT) for x in events.day_hours(day)[1:])
+    rows = a.api("GET", "requests")["requests"]
+    assert {(r["start"], r["end"]) for r in rows} == {(lo, hi)}
+    a.api("POST", "events", ev(day))  # Training am selben Tag ist keine Überschneidung
+    for r in rows:
+        a.api("POST", f"requests/{r['id']}/confirm", {})
+    info = events.days([1], day, 1)[1][day.isoformat()]
+    assert (info["status"], info["groups"], info["persons"], info["booked"]) == ("partial", 2, 12, 120)
+    a.api("POST", "events", ev(day, "13:00", "14:00"))  # auch umgekehrt keine Überschneidung
+    C().api("POST", "public/requests", req(day))  # weitere Gruppen bleiben möglich
+
+
+def test_old_request_keeps_time():
+    a, day = user(), monday()
+    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons) VALUES(1,?,?,'Alt','a@example.org','1','',?,2)",
+           f"{day}T10:00", f"{day}T12:00", "2026-01-01T00:00")
+    a.api("POST", "requests/1/confirm", {})
+    e = db.one("SELECT * FROM events")
+    assert e["start"].endswith("10:00") and not e["signup"]
+
+
+def test_closures():
+    a, day = user(role="user"), monday()
+    end = day + dt.timedelta(days=3)
+    a.api("POST", "events", ev(day))
+    C().api("POST", "public/requests", req(day))
+    r = close(a, day, end)
+    assert len(r["affected"]["events"]) == 1 and len(r["affected"]["requests"]) == 1
+    assert pub(day) == pub(end) == "closed" and pub(end + dt.timedelta(days=1)) != "closed"
+    C().api("POST", "public/requests", req(end), code=409)
+    month = f"public/month?stand=1&month={day:%Y-%m}"
+    assert C().api("GET", month)["closures"] == [] and "Sommerferien" not in str(C().api("GET", month))
+    a.api("PUT", f"closures/{r['id']}", {"first": day.isoformat(), "last": end.isoformat(), "title": "Ferien", "public": True, "stands": None})
+    assert C().api("GET", month)["closures"][0]["title"] == "Ferien"
+    a.api("POST", "requests/1/confirm", {}, code=409)
+    a.api("POST", "requests/1/confirm", {"force": True})
+    a.api("DELETE", f"closures/{r['id']}")
+    assert pub(day) != "closed"
+    a.api("POST", "closures", {"first": end.isoformat(), "last": day.isoformat(), "title": "x", "stands": None}, code=400)
+    a.api("POST", "closures", {"first": day.isoformat(), "last": day.isoformat(), "title": "x", "stands": []}, code=400)
+    C().api("GET", "closures", code=401)
+
+
+def test_closure_single_stand_and_exception():
+    user()
+    a, day = user("b@example.org"), monday()
+    db.run("INSERT INTO stands(name, active) VALUES('Zwei', 1)")
+    sid = db.one("SELECT max(id) i FROM stands")["i"]
+    close(a, day, day + dt.timedelta(days=1), stands=[sid])
+    assert pub(day, sid) == "closed" and pub(day) == "free"
+    db.run("INSERT INTO day_status(stand_id, date, status) VALUES(?,?,'free')", sid, day.isoformat())
+    assert pub(day, sid) == "free"
+
+
+def test_colors():
+    a = user()
+    c = {m: {"free": "#112233", "partial": "#445566", "full": "#778899"} for m in ("light", "dark")}
+    a.api("PUT", "admin/colors", {"colors": c})
+    assert C().api("GET", "public/config")["colors"] == c
+    for bad in ({}, "x", c | {"dark": {}}, c | {"dark": {"free": "red;}", "partial": "#445566", "full": "#778899"}}):
+        a.api("PUT", "admin/colors", {"colors": bad}, code=400)
+    user("u@example.org", "user").api("PUT", "admin/colors", {"colors": None}, code=403)
+    a.api("PUT", "admin/colors", {"colors": None})
+    assert C().api("GET", "public/config")["colors"] is None
+
+
+def test_stands_per_weekday():
+    a, day = user(), monday()
+    db.run("INSERT INTO stands(name, active) VALUES('Zwei', 1)")
+    sid = db.one("SELECT max(id) i FROM stands")["i"]
+    hours = [{"open": True, "from": "10:00", "to": "18:00", "off": [sid, 99] if i == 0 else []} for i in range(7)]
+    a.api("PUT", "admin/booking", {"org": "V", "max_days": 100, "hours": hours})
+    assert db.get("hours")[0]["off"] == [sid]
+    assert pub(day) == "free" and pub(day, sid) == "closed" and pub(day + dt.timedelta(days=1), sid) == "free"
+    C().api("POST", "public/requests", req(day, stand=sid), code=409)
+    C().api("POST", "public/requests", req(day))
+    a.api("PUT", "admin/booking", {"org": "V", "max_days": 100, "hours": [h | {"off": [{}]} for h in hours]}, code=400)
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Eins", "active": True}], "confirm_delete": [sid]})
+    assert db.get("hours")[0]["off"] == []

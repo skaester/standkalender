@@ -16,7 +16,9 @@ const PATHS = {
   sync: 'M20 11A8 8 0 0 0 6 6L4 8M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
   light: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5',
   dark: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z', system: 'M3 5h18v12H3zM8 21h8', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7',
-  up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
+  eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 const NAMES = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', closed: 'Geschlossen' };
@@ -62,7 +64,11 @@ async function api(method, url, body) {
 }
 
 let toastTimer;
-function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.hidden = true; }, 4500); }
+/* Als Popover liegt die Meldung auch über offenen Fenstern. */
+function toast(t) {
+  const e = $('#toast'), hide = () => { if (e.matches(':popover-open')) e.hidePopover(); };
+  hide(); e.textContent = t; e.showPopover(); clearTimeout(toastTimer); toastTimer = setTimeout(hide, 4500);
+}
 
 /* Aktionen: data-do="name" löst A.name aus, Formulare mit data-form="name" F.name. */
 const A = {}, F = {};
@@ -81,15 +87,64 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   const f = e.target; if (!f.dataset.form) return;
-  e.preventDefault(); guarded(() => F[f.dataset.form](f, e.submitter), f, $$('button[type=submit],button:not([type])', f));
+  e.preventDefault(); $$('.pw input', f).forEach(i => { i.type = 'password'; }); $$('.pw button', f).forEach(b => eye(b, false)); guarded(() => F[f.dataset.form](f, e.submitter), f, $$('button[type=submit],button:not([type])', f));
 });
 /* Eigene Zeitfelder: <input type=time> richtet sich nach der Browsersprache und zeigt sonst AM/PM. */
-const timeIn = (name, v, label) => h`<input name="${name}" value="${v}" data-time required maxlength="5" inputmode="numeric" autocomplete="off" placeholder="HH:MM" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="Uhrzeit im 24-Stunden-Format, z. B. 09:00 oder 18:30" ${label && raw(`aria-label="${esc(label)}"`)}>`;
+const timeIn = (name, v, label) => h`<span class="df"><input name="${name}" value="${v}" data-time required maxlength="5" inputmode="numeric" autocomplete="off" placeholder="HH:MM" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="Uhrzeit im 24-Stunden-Format, z. B. 09:00 oder 18:30" ${label && raw(`aria-label="${esc(label)}"`)}><button type="button" class="ic" tabindex="-1" data-do="pickTime" aria-label="Uhrzeit auswählen">${icon('clock')}</button></span>`;
 /* Ergänzt Kurzformen: 9 → 09:00, 930 → 09:30, 18.30 → 18:30 */
 function fixTime(e) {
-  const m = e.value.trim().match(/^(\d{1,2})(?:[:.,h ]?(\d{2}))?$/);
-  if (m) e.value = `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
+  const m = e.value.trim().match(/^(\d{1,2})[:.,h ]?(\d{0,2})$/);
+  if (m) e.value = `${m[1].padStart(2, '0')}:${m[2].padEnd(2, '0')}`;
 }
+/* Setzt den Doppelpunkt schon beim Tippen: 9 → 09:, 14 → 14:, 1430 → 14:30 */
+function typeTime(v) {
+  v = v.replace(/[.,;h ]/g, ':').replace(/[^\d:]/g, '').replace(/:+/g, ':');
+  if (v.includes(':')) { const [a, b] = v.split(':'); return a ? `${a.padStart(2, '0')}:${b.slice(0, 2)}` : ''; }
+  if (v.length === 1) return +v > 2 ? `0${v}:` : v;
+  if (v.length > 1) return +v.slice(0, 2) < 24 ? `${v.slice(0, 2)}:${v.slice(2, 4)}` : `0${v[0]}:${v.slice(1, 3)}`;
+  return v;
+}
+/* Auswahlliste in 30-Minuten-Schritten. Sie hängt am Feld, damit sie auch in Fenstern bedienbar ist. */
+let timeList = null;
+const HALF = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
+const nearest = v => { const m = v.match(/^(\d{1,2}):?(\d{0,2})/); return m ? Math.min(47, Math.max(0, Math.round((+m[1] * 60 + +(m[2] || '0').padEnd(2, '0')) / 30))) : 18; };
+function closeTimes() { timeList?.remove(); timeList = null; }
+function markTime(i) {
+  if (!timeList) return;
+  const b = timeList.children[nearest(i.value)]; $('.on', timeList)?.classList.remove('on'); b.classList.add('on');
+  timeList.scrollTop = b.offsetTop - timeList.clientHeight / 2 + b.offsetHeight / 2;
+}
+function openTimes(i) {
+  closeTimes();
+  timeList = document.createElement('div'); timeList.className = 'tl'; timeList.popover = 'manual';
+  timeList.innerHTML = h`${HALF.map(t => h`<button type="button" tabindex="-1" data-t="${t}">${t}</button>`)}`;
+  timeList.addEventListener('mousedown', e => e.preventDefault());
+  timeList.addEventListener('click', e => { const t = e.target.dataset.t; if (t) { setTime(i, t); closeTimes(); } });
+  i.parentNode.append(timeList); timeList.showPopover();
+  const r = i.getBoundingClientRect(), up = innerHeight - r.bottom < 250 && r.top > 250;
+  Object.assign(timeList.style, { left: r.left + 'px', width: Math.min(r.width, 220) + 'px', top: up ? 'auto' : r.bottom + 4 + 'px', bottom: up ? innerHeight - r.top + 4 + 'px' : 'auto' });
+  markTime(i);
+}
+function setTime(i, t) { i.value = t; i.setCustomValidity(''); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }
+A.pickTime = (_, b) => { const i = $('input', b.parentNode); if (document.activeElement === i && timeList) closeTimes(); else { i.focus(); if (!timeList) openTimes(i); } };
+document.addEventListener('mousedown', e => { if (e.target.closest('[data-do=pickTime]')) e.preventDefault(); });
+document.addEventListener('focusin', e => { if (e.target.matches('[data-time]')) { e.target.select(); openTimes(e.target); } else if (e.target.matches('[data-date]')) e.target.select(); });
+document.addEventListener('focusout', e => { if (e.target.matches('[data-time]')) closeTimes(); });
+addEventListener('scroll', e => { if (timeList && e.target !== timeList) closeTimes(); }, true);
+addEventListener('resize', closeTimes);
+document.addEventListener('input', e => {
+  const i = e.target; if (!i.matches?.('[data-time]')) return;
+  if (e.inputType?.startsWith('insert') && i.selectionStart === i.value.length) i.value = typeTime(i.value);
+  markTime(i);
+});
+document.addEventListener('keydown', e => {
+  const i = e.target; if (!i.matches?.('[data-time]')) return;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault(); if (!timeList) openTimes(i);
+    const n = nearest(i.value), exact = HALF[n] === i.value, step = e.key === 'ArrowDown' ? 1 : -1;
+    setTime(i, HALF[Math.min(47, Math.max(0, exact ? n + step : n))]); i.select();
+  } else if (e.key === 'Escape' && timeList) { e.preventDefault(); e.stopPropagation(); closeTimes(); } else if (e.key === 'Enter') closeTimes();
+});
 /* Datumsfeld TT.MM.JJJJ. Das unsichtbare native Feld liefert nur die Kalenderauswahl. */
 const de = s => s.split('-').reverse().join('.');
 const isoDate = v => {
@@ -113,9 +168,13 @@ document.addEventListener('change', e => {
   }
 });
 document.addEventListener('input', e => { if (e.target.matches?.('[data-date]')) e.target.setCustomValidity(''); });
+/* Passwortfeld mit Auge. attrs ist fester Text aus dieser Datei, nie eine Eingabe. */
+const pw = attrs => h`<span class="df pw"><input ${raw(attrs)}><button type="button" class="ic" data-do="eye" aria-label="Passwort anzeigen">${icon('eye')}</button></span>`;
+function eye(b, on) { b.innerHTML = icon(on ? 'eyeoff' : 'eye'); b.setAttribute('aria-label', on ? 'Passwort verbergen' : 'Passwort anzeigen'); }
+A.eye = (_, b) => { const i = $('input', b.parentNode), on = i.type === 'password'; i.type = on ? 'text' : 'password'; eye(b, on); i.focus(); };
 const val = (f, n) => f.elements[n]?.value ?? '';
 
-function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML = content; if (!dlg.open) dlg.showModal(); }
+function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML = content; if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0; }
 A.close = () => dlg.close();
 let answer;
 /* Rückfrage; liefert true bei Zustimmung. */
@@ -133,7 +192,7 @@ async function forced(fn) {
   try { await fn(false); return true; } catch (e) {
     if (!e.data?.conflicts) throw e;
     const list = e.data.conflicts.map(c => `${c.title}: ${range(c)}`).join('\n');
-    if (!await ask('Stand ist schon belegt', list, 'Trotzdem eintragen')) return false;
+    if (!await ask(e.message, list, 'Trotzdem eintragen')) return false;
     await fn(true); return true;
   }
 }
@@ -156,6 +215,17 @@ A.month = async d => { S.browsed = true; S.month = shift(S.month, +d.n); await S
 A.stand = async d => { S.stand = d.id === 'all' ? 'all' : +d.id; await S.reload(); };
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
+/* Einstellbare Farben. Die Schrift darauf wird nach Kontrast gewählt. */
+const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a' } };
+const VARS = { free: 'free', partial: 'part', full: 'full' };
+const lum = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((a, x, i) => a + x * [.2126, .7152, .0722][i], 0);
+const inkOn = c => (lum(c) + .05) / .061 > 1.05 / (lum(c) + .05) ? '#0b1a1e' : '#ffffff';
+function paint(el, c) {
+  for (const [k, v] of Object.entries(VARS)) for (const [n, f] of [['', x => x], ['-t', inkOn]]) {
+    if (c) el.style.setProperty(`--${v}${n}`, `light-dark(${f(c.light[k])},${f(c.dark[k])})`); else el.style.removeProperty(`--${v}${n}`);
+  }
+}
+
 /* ---------- Öffentlicher Bereich ---------- */
 const head = (right = '') => h`<header class="top"><h1><a href="/">${S.cfg.org}</a></h1><div class="row">${themes()}${right}</div></header>`;
 const foot = () => h`<footer class="foot"><button data-do="legal" data-k="privacy">Datenschutz</button>${S.cfg.imprint && h`<button data-do="legal" data-k="imprint">Impressum</button>`}</footer>`;
@@ -163,7 +233,7 @@ A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' :
 
 async function loadPublic() {
   const seq = ++S.seq, d = await api('GET', `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`);
-  if (seq === S.seq) { S.data = d.days; S.month = d.month; drawPublic(); }
+  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.month = d.month; drawPublic(); }
 }
 const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
 function drawPublic() {
@@ -176,20 +246,18 @@ function drawPublic() {
     const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel'].filter(Boolean).join(' ');
     return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}">${st === 'closed' ? '' : '<i></i>'}<span>${+s.slice(8)}</span></button>`);
   });
-  root.innerHTML = h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div><div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}</div></div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`;
-  if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && !['from', 'to'].includes(k)) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
+  root.innerHTML = h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div><div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}</div>${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b></p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`;
+  if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
+const groups = (g, p) => `${g === 1 ? '1 Gruppe' : g + ' Gruppen'}${p ? ', ' + people(p) : ''}`;
 const people = n => +n === 1 ? '1 Person' : `${n} Personen`;
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 const hm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-function times(a, b) { const r = []; for (let m = a; m <= b; m += 30) r.push(hm(m)); if (r.at(-1) !== hm(b)) r.push(hm(b)); return r; }
-const options = (list, sel) => list.map(t => h`<option value="${t}" ${raw(t === sel ? 'selected' : '')}>${t}</option>`);
 function requestForm() {
-  const x = S.cfg.hours[wday(S.day)], t = times(mins(x.from), mins(x.to)), st = S.cfg.stands.find(s => s.id === S.stand);
-  return h`<form class="col" id="req" data-form="request"><div><h2>Termin anfragen</h2><p class="mut">${full(S.day)}<br>${st.name} · ${NAMES[S.data[S.day]]}</p></div>
-  ${S.data[S.day] === 'partial' && h`<p class="note">An diesem Tag gibt es schon Termine. Wir prüfen, ob deine Wunschzeit passt.</p>`}
-  <div class="two"><label>Von<select name="from">${options(t.slice(0, -1))}</select></label><label>Bis<select name="to">${options(t.slice(1), t[Math.min(4, t.length - 1)])}</select></label></div>
+  const x = S.cfg.hours[wday(S.day)], st = S.cfg.stands.find(s => s.id === S.stand);
+  return h`<form class="col" id="req" data-form="request"><div><h2>Termin anfragen</h2><p class="mut">${full(S.day)}<br>${st.name} · ${NAMES[S.data[S.day]]}</p><p class="when">Schießzeit: <b>${x.from} bis ${x.to} Uhr</b></p></div>
+  ${S.data[S.day] === 'partial' && h`<p class="note">An diesem Tag gibt es schon Termine oder Anmeldungen. Wir prüfen, ob noch Platz ist.</p>`}
   <label>Anzahl der Personen<input name="persons" type="number" inputmode="numeric" min="1" max="99" step="1" required></label>
   <label>Name<input name="name" required maxlength="100" autocomplete="name"></label><label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
   <label>Telefonnummer<input name="phone" type="tel" required maxlength="30" autocomplete="tel"></label><label>Nachricht (freiwillig)<textarea name="message" rows="2" maxlength="1000"></textarea></label>
@@ -199,9 +267,9 @@ function requestForm() {
 }
 A.pick = d => { S.day = d.d; drawPublic(); if (innerWidth < 761) $('#req').scrollIntoView({ behavior: 'smooth' }); };
 F.request = async f => {
-  const d = formData(f);
-  await api('POST', 'public/requests', { ...d, persons: +d.persons, stand: S.stand, start: `${S.day}T${d.from}`, end: `${S.day}T${d.to}` });
-  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${full(S.day)}, ${d.from} bis ${d.to} Uhr · ${people(d.persons)}</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.</p></div>`;
+  const d = formData(f), x = S.cfg.hours[wday(S.day)];
+  await api('POST', 'public/requests', { ...d, persons: +d.persons, stand: S.stand, date: S.day });
+  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${full(S.day)}<br>Schießzeit ${x.from} bis ${x.to} Uhr<br>${people(d.persons)}</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.</p></div>`;
   S.day = '';
   $$('.d.sel').forEach(e => e.classList.remove('sel'));
 };
@@ -212,11 +280,11 @@ async function decision() {
   S.token = reject ? link.slice(0, -9) : link;
   const box = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/intern#anfragen">Kontaktdaten im internen Bereich ansehen</a></div></main>`; };
   let d; try { d = await api('POST', 'decision', { token: S.token }); } catch (e) { box(h`<h2>Terminanfrage</h2><p>${e.message}</p>`); return; }
-  const info = h`<p><b>${d.stand}</b><br>${full(d.start)}<br>${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p>`;
+  const info = h`<p><b>${d.stand}</b><br>${full(d.start)}<br>${d.whole ? 'Schießzeit ' : ''}${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p>`;
   if (d.status !== 'open') { box(h`<h2>${d.status === 'confirmed' ? 'Termin ist bestätigt' : 'Anfrage ist abgelehnt'}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.</p>`); return; }
-  const btn = (act, text, main) => h`<button class="b ${main ? 'p' : 'o'}" data-do="settle" data-a="${act}" data-f="${d.conflict ? 1 : 0}">${text}</button>`;
-  const yes = btn('confirm', d.conflict ? 'Trotzdem bestätigen und eintragen' : 'Bestätigen und eintragen', !reject), no = btn('reject', 'Anfrage ablehnen', reject);
-  box(h`<h2>${reject ? 'Anfrage ablehnen?' : 'Termin bestätigen?'}</h2>${info}${d.conflict && h`<p class="note">Zu dieser Zeit gibt es auf dem Stand schon einen Termin.</p>`}${reject ? [no, yes] : [yes, no]}`);
+  const btn = (act, text, main) => h`<button class="b ${main ? 'p' : 'o'}" data-do="settle" data-a="${act}" data-f="${d.warning ? 1 : 0}">${text}</button>`;
+  const yes = btn('confirm', d.warning ? 'Trotzdem bestätigen und eintragen' : 'Bestätigen und eintragen', !reject), no = btn('reject', 'Anfrage ablehnen', reject);
+  box(h`<h2>${reject ? 'Anfrage ablehnen?' : 'Termin bestätigen?'}</h2>${info}${d.day_groups > 0 && h`<p>Bisher angemeldet: ${groups(d.day_groups, d.day_persons)}</p>`}${d.warning && h`<p class="note">${d.warning}</p>`}${reject ? [no, yes] : [yes, no]}`);
 }
 A.settle = async d => {
   let r; try { r = await api('POST', 'decision/' + d.a, { token: S.token, force: d.f === '1' }); } catch (e) { await decision(); $('.err').textContent = e.message; return; }
@@ -225,7 +293,7 @@ A.settle = async d => {
 
 /* ---------- Anmeldung ---------- */
 function login() {
-  root.innerHTML = h`${head()}<main class="login"><form class="col" data-form="login"><h2>Anmelden</h2><label>E-Mail<input name="email" type="email" required autocomplete="username" autofocus></label><label>Passwort<input name="password" type="password" required autocomplete="current-password"></label><p class="err" role="alert"></p><button class="b p">Anmelden</button><a href="/">Zum öffentlichen Kalender</a></form></main>`;
+  root.innerHTML = h`${head()}<main class="login"><form class="col" data-form="login"><h2>Anmelden</h2><label>E-Mail<input name="email" type="email" required autocomplete="username" autofocus></label><label>Passwort${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><button class="b p">Anmelden</button><a href="/">Zum öffentlichen Kalender</a></form></main>`;
 }
 F.login = async f => {
   const d = await api('POST', 'login', formData(f));
@@ -240,11 +308,11 @@ A.logout = async () => { await api('POST', 'logout'); S.me = null; location.href
 function mustChange() {
   root.innerHTML = h`${head()}<main class="login">${passwordForm('Eigenes Passwort festlegen')}</main>`;
 }
-const passwordForm = title => h`<form class="col" data-form="password"><h3>${title}</h3><input type="hidden" autocomplete="username" value="${S.me.email}"><label>Bisheriges Passwort<input name="old" type="password" required autocomplete="current-password"></label><label>Neues Passwort (mindestens 10 Zeichen)<input name="new" type="password" required minlength="10" autocomplete="new-password"></label><p class="err" role="alert"></p><div><button class="b p">Passwort speichern</button></div></form>`;
+const passwordForm = title => h`<form class="col" data-form="password"><h3>${title}</h3><input type="hidden" autocomplete="username" value="${S.me.email}"><label>Bisheriges Passwort${pw(`name="old" type="password" required autocomplete="current-password"`)}</label><label>Neues Passwort (mindestens 10 Zeichen)${pw(`name="new" type="password" required minlength="10" autocomplete="new-password"`)}</label><p class="err" role="alert"></p><div><button class="b p">Passwort speichern</button></div></form>`;
 F.password = async f => { const first = S.me.must_change; S.me = (await api('POST', 'me/password', formData(f))).me; toast('Passwort gespeichert'); if (first) enter(S.me); else f.reset(); };
 
 /* ---------- Interner Bereich ---------- */
-const VIEWS = { kalender: ['Kalender', 'cal'], anfragen: ['Anfragen', 'in'], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync'], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
+const VIEWS = { kalender: ['Kalender', 'cal'], anfragen: ['Anfragen', 'in'], urlaub: ['Urlaub', 'off'], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync'], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
 const V = {};
 function enter(me) { S.me = me; S.stand = null; if (me.must_change) mustChange(); else guarded(route, null, []); }
 async function route() {
@@ -265,6 +333,7 @@ V.kalender = async () => {
   const seq = S.seq, d = await api('GET', 'calendar?month=' + S.month);
   if (seq !== S.seq || S.view !== 'kalender') return;
   S.cal = d; S.open = d.open_requests;
+  d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
   if (S.day.slice(0, 7) !== S.month) S.day = d.today.slice(0, 7) === S.month ? d.today : S.month + '-01';
   drawCalendar();
@@ -273,28 +342,40 @@ const picked = () => S.cal.stands.filter(s => S.stand === 'all' || s.id === S.st
 function sum(day) {
   const l = picked().map(s => S.cal.days[s.id][day]), on = l.filter(x => x.status !== 'closed');
   const all = st => on.every(x => x.status === st);
-  return { status: !on.length ? 'closed' : all('free') ? 'free' : all('full') ? 'full' : 'partial', booked: on.reduce((a, x) => a + x.booked, 0), open: on.reduce((a, x) => a + x.open, 0) };
+  return { status: !on.length ? 'closed' : all('free') ? 'free' : all('full') ? 'full' : 'partial', booked: on.reduce((a, x) => a + x.booked, 0), open: on.reduce((a, x) => a + x.open, 0), persons: l.reduce((a, x) => a + x.persons, 0), groups: l.reduce((a, x) => a + x.groups, 0) };
 }
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ b: a.b + x.booked, o: a.o + x.open }), { b: 0, o: 0 });
   const cells = days.map(s => {
     const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today'].filter(Boolean).join(' ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${NAMES[x.status]}${x.open ? `, ${hrs(x.booked)} von ${hrs(x.open)} Stunden belegt` : ''}"><b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.open > 0 && h`<span class="m">${hrs(x.booked)} / ${hrs(x.open)} Std.<u><u style="width:${Math.round(x.booked / x.open * 100)}%"></u></u></span>`}</button>`;
+    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${NAMES[x.status]}${x.open ? `, ${hrs(x.booked)} von ${hrs(x.open)} Stunden belegt` : ''}${x.groups ? `, angemeldet ${groups(x.groups, x.persons)}` : ''}"><b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.groups > 0 && h`<span class="pp">${x.persons ? people(x.persons) : groups(x.groups, 0)}</span>`}${x.open > 0 && h`<span class="m">${hrs(x.booked)} / ${hrs(x.open)} Std.<u><u style="width:${Math.round(x.booked / x.open * 100)}%"></u></u></span>`}</button>`;
   });
   page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div></div><div class="col" id="day">${dayPanel()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}<span><b>${tot.o ? Math.round(tot.b / tot.o * 100) : 0} % belegt</b> <span class="mut">(${hrs(tot.b)} von ${hrs(tot.o)} Std.)</span></span></div>`);
+  if (dlg.open && $('.dayw', dlg)) openDay();
 }
-function dayPanel() {
+/* Fenster mit allem zu einem Tag. Nach Änderungen kehrt die Ansicht dorthin zurück (S.back). */
+function openDay() {
+  const at = dlg.scrollTop;
+  open(h`<div class="col dayw">${dayPanel(true)}<button class="b p" data-do="close">Schließen</button></div>`);
+  dlg.scrollTop = at;
+}
+const leave = () => { S.back = dlg.open && !!$('.dayw', dlg); };
+async function done() { await V[S.view](); if (S.back && S.view === 'kalender') openDay(); S.back = false; }
+A.back = () => { if (S.back) { S.back = false; openDay(); } else dlg.close(); };
+function dayPanel(win) {
   const d = S.day, next = add(d, 1), many = picked().length > 1;
   return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>
+  ${win && S.cal.requests.filter(r => r.start.slice(0, 10) === d && picked().some(s => s.id === r.stand_id)).map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${many && h`<label>Status für alle Stände<select data-chg="allStatus"><option value="-">Bitte wählen</option><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label>`}
   ${picked().map(s => {
-    const x = S.cal.days[s.id][d], evs = S.cal.events.filter(e => e.stand_id === s.id && e.start < next && (e.end > d + 'T00:00' || e.start >= d));
-    return h`<section class="stand"><h3>${s.name}</h3><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
-    <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring) && h`<br><small class="mut">${[e.recurring && 'Serie', e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : h`<p class="mut">Keine Termine</p>`}</div></section>`;
+    const x = S.cal.days[s.id][d], all = S.cal.events.filter(e => e.stand_id === s.id && e.start < next && (e.end > d + 'T00:00' || e.start >= d)), evs = all.filter(e => !e.signup), ups = all.filter(e => e.signup);
+    return h`<section class="stand"><h3>${s.name}</h3><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
+    <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring) && h`<br><small class="mut">${[e.recurring && 'Serie', e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>
+    ${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => h`<button class="ev up" data-do="event" data-i="${S.cal.events.indexOf(e)}"><b>${e.title}</b><span>${e.persons > 0 && people(e.persons)}</span></button>`)}</div>`}</section>`;
   })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`;
 }
-A.day = d => { if (d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); S.day = d.d; return V.kalender(); } S.day = d.d; drawCalendar(); if (innerWidth < 1281) $('#day').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+A.day = d => { if (d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); S.day = d.d; return V.kalender().then(openDay); } S.day = d.d; drawCalendar(); openDay(); };
 const CHG = {
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
@@ -308,15 +389,16 @@ function eventForm(e) {
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label>
   ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
-  <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="close">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
+  <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
-A.newEvent = () => eventForm();
+A.newEvent = () => { leave(); eventForm(); };
 A.event = d => {
+  leave();
   const e = S.cal.events[+d.i];
   if (!e.recurring && !e.all_day) return eventForm(e);
-  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p><div class="row wrap"><button class="b p" data-do="close">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
+  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p><div class="row wrap"><button class="b p" data-do="back">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
 };
-A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await V.kalender(); };
+A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await done(); };
 F.event = async f => {
   const d = formData(f), id = f.dataset.id;
   d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = `${isoDate(d.sd)}T${d.st}`; d.end = `${isoDate(d.ed)}T${d.et}`; if (d.until) d.until = isoDate(d.until);
@@ -326,33 +408,42 @@ F.event = async f => {
     f.oninput = () => { delete f.dataset.force; $('button.p', f).textContent = 'Speichern'; $('.err', f).textContent = ''; f.oninput = null; };
     throw new ApiError({ error: `${e.message} ${e.data.conflicts.map(c => `${c.title}, ${range(c)}`).join('; ')}` }, 409);
   }
-  dlg.close(); toast('Termin gespeichert'); S.day = d.start.slice(0, 10); S.month = S.day.slice(0, 7); await V.kalender();
+  dlg.close(); toast('Termin gespeichert'); S.day = d.start.slice(0, 10); S.month = S.day.slice(0, 7); await done();
 };
 
+const requestHead = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}${r.persons > 0 && ` · ${people(r.persons)}`}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
+const requestInfo = r => h`${requestHead(r)}${r.day_groups > 0 && h`<p>An diesem Tag schon angemeldet: ${groups(r.day_groups, r.day_persons)}</p>`}${r.day_status === 'closed' && h`<p class="err">An diesem Tag ist der Stand geschlossen.</p>`}${r.day_status === 'full' && h`<p class="err">Dieser Tag ist ausgebucht.</p>`}${r.conflicts.length > 0 && h`<p class="${r.whole ? 'mut' : 'err'}">${r.whole ? 'Termine an diesem Tag' : 'Überschneidet sich mit'}: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div>`;
 V.anfragen = async () => {
   const seq = S.seq, l = (await api('GET', 'requests')).requests; if (seq !== S.seq) return;
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
-  const info = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}${r.persons > 0 && ` · ${people(r.persons)}`}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
-  page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${info(r)}${r.conflicts.length > 0 && h`<p class="err">Überschneidet sich mit: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div></div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
+  const info = requestHead;
+  page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${requestInfo(r)}</div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
   ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<div class="row"><b>${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}</b><button class="b o s" data-do="delRequest" data-id="${r.id}">Kontaktdaten löschen</button></div></div>`)}`}</div>`);
 };
 A.decide = async d => {
+  leave();
   if (d.a === 'reject' && !await ask('Anfrage ablehnen?', 'Die anfragende Person erhält eine Absage per E-Mail, wenn der Versand eingerichtet ist.', 'Ablehnen')) return;
   let r; if (!await forced(async force => { r = await api('POST', `requests/${d.id}/${d.a}`, { force }); })) return;
-  toast((d.a === 'confirm' ? 'Bestätigt und eingetragen.' : 'Abgelehnt.') + (r.mail ? ' E-Mail wird gesendet.' : ' Es ist kein E-Mail-Versand eingerichtet.')); await V.anfragen();
+  toast((d.a === 'confirm' ? 'Bestätigt und eingetragen.' : 'Abgelehnt.') + (r.mail ? ' E-Mail wird gesendet.' : ' Es ist kein E-Mail-Versand eingerichtet.')); await done();
 };
 A.delRequest = async d => { if (await ask('Kontaktdaten löschen?', 'Die Anfrage wird entfernt. Ein bestätigter Termin bleibt im Kalender.', 'Löschen')) { await api('DELETE', 'requests/' + d.id); await V.anfragen(); } };
 
 V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
+  const act = d.stands.filter(s => s.active); S.hours = d.hours;
   page(h`<div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten.</p></div><form class="col" data-form="stands"><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Stände speichern</button><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
-  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}</div>`)}</div>
+  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: buchbare Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}>${s.name}</label>`)}</div>`}</div>`)}</div>
+  <div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, d.hours.findIndex(x => x.open))}"></button></div>
   <label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
-  drawStands();
+  drawStands(); copyLabel();
 };
+/* Übernimmt die Zeiten des zuletzt angeklickten Tages. Welche Tage buchbar sind, bleibt gleich. */
+function copyLabel(i) { const b = $('[data-do=copyHours]'); if (i !== undefined) b.dataset.i = i; b.textContent = `Zeiten von ${WDL[b.dataset.i]} für alle Tage übernehmen`; }
+A.copyHours = (d, b) => { const e = b.form.elements, i = d.i; WDL.forEach((_, n) => { e['f' + n].value = e['f' + i].value; e['t' + n].value = e['t' + i].value; }); toast('Übernommen. Bitte noch speichern.'); };
+document.addEventListener('focusin', e => { const m = e.target.name?.match(/^[oft](\d)$/); if (m && $('[data-do=copyHours]')) copyLabel(+m[1]); });
 function drawStands() {
-  $('#stands').innerHTML = h`${S.list.map((s, i) => h`<div class="sr"><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="-1" aria-label="Nach oben" ${raw(i ? '' : 'disabled')}>${icon('up')}</button><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="1" aria-label="Nach unten" ${raw(i < S.list.length - 1 ? '' : 'disabled')}>${icon('down')}</button><input data-name="${i}" value="${s.name}" required maxlength="60" aria-label="Name"><label class="chk"><input type="checkbox" data-act="${i}" ${raw(s.active ? 'checked' : '')}>Aktiv</label><button type="button" class="ic" data-do="rmStand" data-i="${i}" aria-label="${s.name} löschen">${icon('x')}</button></div>`)}`;
+  $('#stands').innerHTML = h`${S.list.map((s, i) => h`<div class="sr"><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="-1" aria-label="Nach oben" ${raw(i ? '' : 'disabled')}>${icon('up')}</button><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="1" aria-label="Nach unten" ${raw(i < S.list.length - 1 ? '' : 'disabled')}>${icon('down')}</button><input data-name="${i}" value="${s.name}" required maxlength="60" aria-label="Name"><label class="chk"><input type="checkbox" data-act="${i}" ${raw(s.active ? 'checked' : '')}>Aktiv</label><button type="button" class="ic red" data-do="rmStand" data-i="${i}" aria-label="${s.name} löschen" title="Löschen">${icon('trash')}</button></div>`)}`;
 }
 const readStands = () => { $$('[data-name]').forEach(e => { S.list[e.dataset.name].name = e.value; }); $$('[data-act]').forEach(e => { S.list[e.dataset.act].active = e.checked; }); };
 A.addStand = () => { readStands(); let n = S.list.length + 1; while (S.list.some(s => s.name === 'Stand ' + n)) n++; S.list.push({ name: 'Stand ' + n, active: true }); drawStands(); };
@@ -362,7 +453,42 @@ F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands
 F.booking = async f => {
   const d = formData(f), bad = WDL.find((_, i) => d['f' + i] >= d['t' + i]);
   if (bad) throw new ApiError({ error: `${bad}: Das Ende muss nach dem Beginn liegen.` }, 400);
-  await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days, hours: WD.map((_, i) => ({ open: d['o' + i], from: d['f' + i], to: d['t' + i] })) }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.staende(); };
+  const off = WDL.map((name, i) => {
+    const all = $$(`[data-wd="${i}"]`, f), no = all.filter(x => !x.checked).map(x => +x.value);
+    if (d['o' + i] && all.length && no.length === all.length) throw new ApiError({ error: `${name}: Bitte mindestens einen Stand anhaken oder den Tag abwählen.` }, 400);
+    return [...(S.hours[i].off || []).filter(id => !all.some(x => +x.value === id)), ...no]; // Inaktive Stände behalten ihre Einstellung
+  });
+  await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days, hours: WD.map((_, i) => ({ open: d['o' + i], from: d['f' + i], to: d['t' + i], off: off[i] })) }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.staende(); };
+
+/* Schließzeiten */
+V.urlaub = async edit => {
+  const seq = S.seq, d = await api('GET', 'closures'); if (seq !== S.seq) return; S.clo = d;
+  const c = edit || { first: d.today, last: d.today, title: '', public: 0, stands: null };
+  const when = x => x.first === x.last ? short(x.first) : `${short(x.first)} bis ${short(x.last)}`;
+  const row = x => { const n = x.affected && [[x.affected.events.length, 'Termin', 'Termine'], [x.affected.requests.length, 'offene Anfrage', 'offene Anfragen']].filter(y => y[0]).map(([k, a, b]) => `${k} ${k === 1 ? a : b}`).join(' und ');
+    return h`<div class="tr"><div><b>${x.title}</b><br>${when(x)}<br><small class="mut">${x.stands ? d.stands.filter(s => x.stands.includes(s.id)).map(s => s.name).join(', ') || 'Nur inaktive Stände' : 'Alle Stände'} · ${x.public ? 'Bezeichnung öffentlich' : 'Bezeichnung nur intern'}</small>${n && h`<br><button class="lnk" data-do="affected" data-id="${x.id}">${n} in diesem Zeitraum</button>`}</div><div class="row"><button class="b o s" data-do="editClosure" data-id="${x.id}">Bearbeiten</button><button class="ic red" data-do="rmClosure" data-id="${x.id}" aria-label="${x.title} löschen" title="Löschen">${icon('trash')}</button></div></div>`; };
+  const now = d.closures.filter(x => x.last >= d.today), old = d.closures.filter(x => x.last < d.today).reverse();
+  page(h`<div class="set"><section class="col"><div><h3>${c.id ? 'Schließzeit bearbeiten' : 'Schließzeit eintragen'}</h3><p class="mut">In diesem Zeitraum erscheinen die Stände als geschlossen und können nicht angefragt werden. Einzelne Tage kannst du im Kalender über den Status trotzdem öffnen.</p></div>
+  <form class="col" data-form="closure" data-id="${c.id}"><div class="two"><label>Erster Tag${dateIn('sd', c.first, 'Erster Tag')}</label><label>Letzter Tag${dateIn('ed', c.last, 'Letzter Tag')}</label></div><label>Bezeichnung<input name="title" required maxlength="80" value="${c.title}" placeholder="z. B. Sommerferien"></label>
+  ${d.stands.length > 1 && h`<fieldset><legend>Gilt für</legend>${d.stands.map(s => h`<label class="chk"><input type="checkbox" data-stand="${s.id}" ${raw(!c.stands || c.stands.includes(s.id) ? 'checked' : '')}>${s.name}</label>`)}</fieldset>`}
+  <label class="chk"><input type="checkbox" name="public" ${raw(c.public ? 'checked' : '')}>Bezeichnung öffentlich anzeigen</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button>${c.id && h`<button type="button" class="b o" data-do="newClosure">Abbrechen</button>`}</div></form></section>
+  <section class="col"><h3>Geplante Schließzeiten</h3><div>${now.length ? now.map(row) : h`<p class="mut">Keine Schließzeiten eingetragen.</p>`}</div>${old.length > 0 && h`<details><summary>Vergangene (${old.length})</summary>${old.map(row)}</details>`}</section></div>`);
+};
+const findClosure = id => S.clo.closures.find(x => x.id === +id);
+function showAffected(a, title) {
+  const list = (n, l) => l.length > 0 && h`<h3>${n}</h3><div>${l.map(e => h`<div class="tr"><div><b>${e.title}</b><br><small class="mut">${range(e)} · ${e.stand}</small></div></div>`)}</div>`;
+  open(h`<div class="col"><h2>${title}</h2><p>Diese Einträge fallen in den Zeitraum. Sie bleiben bestehen, bitte kümmere dich bei Bedarf darum.</p>${list('Offene Anfragen', a.requests)}${list('Termine', a.events)}<button class="b p" data-do="close">Verstanden</button></div>`);
+}
+A.affected = d => showAffected(findClosure(d.id).affected, findClosure(d.id).title);
+A.newClosure = () => V.urlaub();
+A.editClosure = async d => { await V.urlaub(findClosure(d.id)); $('[data-form=closure]').scrollIntoView({ block: 'center' }); };
+A.rmClosure = async d => { if (await ask('Schließzeit löschen?', `${findClosure(d.id).title}: Die Tage sind danach wieder nach den normalen Öffnungszeiten buchbar.`, 'Löschen')) { await api('DELETE', 'closures/' + d.id); toast('Schließzeit gelöscht'); await V.urlaub(); } };
+F.closure = async f => {
+  const d = formData(f), all = $$('[data-stand]', f), on = all.filter(x => x.checked).map(x => +x.dataset.stand), id = f.dataset.id;
+  const r = await api(id ? 'PUT' : 'POST', id ? 'closures/' + id : 'closures', { first: isoDate(d.sd), last: isoDate(d.ed), title: d.title, public: d.public, stands: on.length === all.length ? null : on });
+  toast('Schließzeit gespeichert'); await V.urlaub();
+  if (r.affected.events.length || r.affected.requests.length) showAffected(r.affected, 'Einträge in diesem Zeitraum');
+};
 
 V.benutzer = async () => {
   const seq = S.seq, l = (await api('GET', 'admin/users')).users; if (seq !== S.seq) return;
@@ -398,7 +524,7 @@ A.icsIn = () => $('#icsFile').click();
 V.konto = async () => {
   const seq = S.seq; S.me = (await api('GET', 'me')).me; if (seq !== S.seq) return;
   page(h`<div class="set"><section class="col"><h3>Zwei-Faktor-Anmeldung (2FA)</h3>${S.me.totp ? h`<p><b class="ok">Aktiv.</b> Du hast noch ${S.me.recovery_left} Wiederherstellungscodes.</p>` : h`<p>Beim Anmelden wird zusätzlich ein Code aus einer Authenticator-App auf deinem Handy abgefragt.</p>`}
-  <form class="col" data-form="${S.me.totp ? 'totpOff' : 'totpOn'}"><label>Passwort zur Bestätigung<input name="password" type="password" required autocomplete="current-password"></label><p class="err" role="alert"></p><div><button class="b ${S.me.totp ? 'o' : 'p'}">${S.me.totp ? '2FA ausschalten' : '2FA einrichten'}</button></div></form></section>
+  <form class="col" data-form="${S.me.totp ? 'totpOff' : 'totpOn'}"><label>Passwort zur Bestätigung${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><div><button class="b ${S.me.totp ? 'o' : 'p'}">${S.me.totp ? '2FA ausschalten' : '2FA einrichten'}</button></div></form></section>
   <section class="col">${passwordForm('Passwort ändern')}</section></div><div class="mb"><button class="b o" data-do="logout">Abmelden</button></div>`);
 };
 F.totpOn = async f => { const r = await api('POST', 'me/totp/start', formData(f)); open(h`<form class="col" data-form="totpConfirm"><h2>2FA einrichten</h2><p>Scanne den QR-Code mit deiner Authenticator-App und gib den angezeigten Code ein.</p><img class="qr" alt="QR-Code für die Authenticator-App" src="${r.qr}"><p>Oder von Hand eintragen:</p><code>${r.secret}</code><label>Code<input id="code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label><p class="err" role="alert"></p><button class="b p">Aktivieren</button></form>`); };
@@ -409,12 +535,18 @@ V.system = async () => {
   const seq = S.seq, d = await api('GET', 'admin/system'); if (seq !== S.seq) return; S.sys = d; const m = d.smtp;
   page(h`<div class="set"><section class="col"><h3>Update</h3><div class="col" id="upd">${updateBox(d.update)}</div></section>
   <section class="col"><h3>Backup</h3>${d.backup_error && h`<p class="err">Das letzte automatische Backup ist fehlgeschlagen (${d.backup_error}).</p>`}${!d.backup_password && h`<p class="note">Lege ein Backup-Passwort fest. Ohne dieses Passwort lassen sich Backups nur auf diesem Server wieder einspielen.</p>`}
-  <form class="col" data-form="backup"><div class="two"><label>Täglich um${timeIn('time', d.backup_time)}</label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><label>${d.backup_password ? 'Neues Backup-Passwort (leer lassen, um es zu behalten)' : 'Backup-Passwort'}<input type="password" name="password" minlength="10" autocomplete="new-password"></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
-  <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen">${icon('x')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
+  <form class="col" data-form="backup"><div class="two"><label>Täglich um${timeIn('time', d.backup_time)}</label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><label>${d.backup_password ? 'Neues Backup-Passwort (leer lassen, um es zu behalten)' : 'Backup-Passwort'}${pw(`type="password" name="password" minlength="10" autocomplete="new-password"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
+  <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic red" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen" title="Löschen">${icon('trash')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
+  <section class="col"><div><h3>Farben im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an.</p></div><form class="col" data-form="colors"><div class="clr"><span></span><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`<span>${NAMES[k]}</span>${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${(S.cfg.colors || STD)[m][k]}" aria-label="${NAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
+  <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen an alle ${d.users.length} Benutzer und an die weiteren Empfänger.</p></div>${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
-  <form class="col" data-form="mail"><label>Weitere Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort<input name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"></label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
+  <form class="col" data-form="mail"><label>Weitere Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
 };
+const readColors = () => { const c = { light: {}, dark: {} }; $$('[data-c]').forEach(e => { const [m, k] = e.dataset.c.split('.'); c[m][k] = e.value; }); return c; };
+document.addEventListener('input', e => { if (e.target.dataset?.c) paint($('#prev'), readColors()); });
+A.stdColors = () => { $$('[data-c]').forEach(e => { const [m, k] = e.dataset.c.split('.'); e.value = STD[m][k]; }); paint($('#prev'), STD); toast('Standardfarben gewählt. Bitte noch speichern.'); };
+F.colors = async () => { const c = readColors(), same = JSON.stringify(c) === JSON.stringify(STD); await api('PUT', 'admin/colors', { colors: same ? null : c }); S.cfg.colors = same ? null : c; paint(document.documentElement, S.cfg.colors); toast('Farben gespeichert'); };
 function updateBox(u) {
   const busy = u.pending || u.state === 'running';
   return h`<div>${kv('Installiert', u.installed)}${u.available && kv('Verfügbar', u.available)}${u.checked && kv('Zuletzt geprüft', stamp(u.checked))}${kv('Vor dem Update', 'Backup wird automatisch erstellt')}</div>
@@ -438,9 +570,9 @@ A.update = async () => { if (!await ask('Jetzt aktualisieren?', 'Der Kalender is
 F.backup = async f => { const d = formData(f); await api('PUT', 'admin/backup', { ...d, keep: +d.keep }); toast('Gespeichert'); await V.system(); };
 A.mkBackup = async () => { await api('POST', 'admin/backups'); toast('Backup erstellt'); await V.system(); };
 A.rmBackup = async d => { if (await ask('Backup löschen?', d.n, 'Löschen')) { await api('DELETE', 'admin/backups/' + d.n); await V.system(); } };
-const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${n}"><h2>Backup einspielen</h2><p>Alle aktuellen Daten werden durch das Backup ersetzt. Der jetzige Stand wird vorher gesichert. Danach müssen sich alle neu anmelden.</p>${!n && h`<label>Backup-Datei<input type="file" name="file" accept=".skb" required></label>`}<label>Backup-Passwort (nur nötig, wenn es geändert wurde oder das Backup von einem anderen Server stammt)<input type="password" name="password" autocomplete="off"></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Einspielen</button><button type="button" class="b o" data-do="close">Abbrechen</button></div></form>`);
+const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${n}"><h2>Backup einspielen</h2><p>Alle aktuellen Daten werden durch das Backup ersetzt. Der jetzige Stand wird vorher gesichert. Danach müssen sich alle neu anmelden.</p>${!n && h`<label>Backup-Datei<input type="file" name="file" accept=".skb" required></label>`}<label>Backup-Passwort (nur nötig, wenn es geändert wurde oder das Backup von einem anderen Server stammt)${pw(`type="password" name="password" autocomplete="off"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Einspielen</button><button type="button" class="b o" data-do="close">Abbrechen</button></div></form>`);
 A.restore = d => restoreForm(d.n); A.restoreUp = () => restoreForm('');
-F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
+F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); paint(document.documentElement, S.cfg.colors); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
 F.mail = async f => { const d = formData(f); await api('PUT', 'admin/mail', { ...d, port: +d.port, notify: d.notify.split(/[\s,;]+/).filter(Boolean) }); toast('Gespeichert'); await V.system(); };
 A.testMail = async () => { toast('Testmail gesendet an ' + (await api('POST', 'admin/mail/test')).to); };
 F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy', { ...d, retention_days: +d.retention_days, retention_rejected_days: +d.retention_rejected_days }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.system(); };
@@ -448,7 +580,7 @@ F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy'
 /* ---------- Start ---------- */
 (async () => {
   try { S.cfg = await api('GET', 'public/config'); } catch (e) { root.textContent = e.message; return; }
-  document.title = S.cfg.org; S.month = S.cfg.today.slice(0, 7);
+  document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); S.month = S.cfg.today.slice(0, 7);
   if (location.pathname === '/anfrage') await decision();
   else if (location.pathname === '/intern') {
     let me; try { me = (await api('GET', 'me')).me; } catch { login(); return; }

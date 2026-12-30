@@ -1,5 +1,6 @@
 """Termine. Der iCalendar-Text ist maßgeblich, die übrigen Spalten sind ein Index in Ortszeit."""
 import datetime as dt
+import json
 import os
 import time
 import uuid
@@ -119,8 +120,11 @@ def save(stand_id, href, text, external=None):
                          "stand_id,href) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href)).lastrowid
 
 
-def create(stand_id, *args, external=0, **kw):
-    return save(stand_id, uuid.uuid4().hex + ".ics", build(*args, **kw), external)
+def create(stand_id, *args, external=0, signup=0, persons=0, **kw):
+    with db.tx():
+        eid = save(stand_id, uuid.uuid4().hex + ".ics", build(*args, **kw), external)
+        db.run("UPDATE events SET signup=?, persons=? WHERE id=?", signup, persons, eid)
+    return eid
 
 
 def import_ics(stand_id, data):
@@ -180,7 +184,7 @@ def between(stand_ids, first, last, skip=None):
     for e in rows:
         if e["id"] == skip:
             continue
-        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external")}
+        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external", "signup", "persons")}
         if not e["recurring"]:
             out.append(base | {"start": e["start"], "end": e["end"]})
             continue
@@ -204,22 +208,36 @@ def day_hours(day):
     return h["open"], at(h["from"]), at(h["to"])
 
 
+def closures(first, last):
+    """Schließzeiten, die [first, last] berühren. stands ist None (alle) oder eine Liste."""
+    rows = db.all("SELECT * FROM closures WHERE first<=? AND last>=? ORDER BY first, id", last.isoformat(), first.isoformat())
+    return [r | {"stands": json.loads(r["stands"]) if r["stands"] else None} for r in rows]
+
+
 def days(stand_ids, first, count):
     """Belegung je Stand und Tag: {stand_id: {datum: {...}}}"""
     begin = dt.datetime.combine(first, dt.time())
     evs = between(stand_ids, begin, begin + dt.timedelta(days=count))
     manual = {(r["stand_id"], r["date"]): r["status"] for r in db.all("SELECT * FROM day_status")}
-    parsed = {}
+    parsed, signups = {}, {}
     for e in evs:
+        if e["signup"]:  # Anmeldungen zählen als Personen, nicht als belegte Stunden
+            key = (e["stand_id"], e["start"][:10])
+            g, p = signups.get(key, (0, 0))
+            signups[key] = (g + 1, p + e["persons"])
+            continue
         parsed.setdefault(e["stand_id"], []).append(
             (dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"])))
     grid = [(first + dt.timedelta(days=i)) for i in range(count)]
     hours = {d: day_hours(d) for d in grid}
+    off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
+    shut = closures(grid[0], grid[-1])
     out = {}
     for sid in stand_ids:
         out[sid] = {}
         for d in grid:
             is_open, lo, hi = hours[d]
+            is_open = is_open and sid not in off[d.weekday()]
             midnight = dt.datetime.combine(d, dt.time())
             booked, pos, touched = 0, lo, False
             for s, t in sorted(parsed.get(sid, [])):
@@ -230,9 +248,15 @@ def days(stand_ids, first, count):
                         booked += (b - a).total_seconds() / 60
                         pos = b
             total = (hi - lo).total_seconds() / 60
-            auto = "closed" if not is_open else "full" if booked >= total else "partial" if touched else "free"
+            groups, persons = signups.get((sid, d.isoformat()), (0, 0))
+            closure = next((c["title"] for c in shut if c["first"] <= d.isoformat() <= c["last"]
+                            and (c["stands"] is None or sid in c["stands"])), None)
+            # Anmeldungen führen nie von selbst zu "Ausgebucht", das entscheidet der interne Bereich.
+            auto = ("closed" if closure or not is_open else "full" if booked >= total
+                    else "partial" if touched or groups else "free")
             man = manual.get((sid, d.isoformat()))
             status = man or auto
             out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "booked": booked,
+                                       "groups": groups, "persons": persons, "closure": closure,
                                        "open": 0 if status == "closed" else total}
     return out
