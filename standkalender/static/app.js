@@ -19,7 +19,7 @@ const PATHS = {
   out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
   edit: 'M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M18 3.5a2 2 0 0 1 2.7 2.7L12 15l-4 1 1-4z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
   eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
-  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M4 12.5l5.5 5.5L20 6.5',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 const noteIcon = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path class="nb" d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path class="nc" d="M21 14h-5a2 2 0 0 0-2 2v5z"/><path class="nl" d="M7.5 8.5h9M7.5 12.5h6"/></svg>');
@@ -363,7 +363,7 @@ async function route() {
   S.focus = +id || 0; S.view = v; S.seq++; await V[v]();
 }
 addEventListener('hashchange', () => { if (S.me && !S.me.must_change) guarded(route, null, []); });
-const logoutBtn = h`<button class="ic out" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
+const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
 function page(content, right = '') {
   const n = S.open;
   root.innerHTML = h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
@@ -421,13 +421,13 @@ function drawCalendar() {
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
-/* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Übernehmen“. Termine und
+/* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
    Anfragen speichern für sich, danach kehrt die Ansicht mit den gesammelten Änderungen hierher zurück (S.back). */
 const draft = () => S.draft ||= { status: {}, seats: {}, mine: {}, note: {}, away: {}, ranges: [] };
 const pending = () => !!S.draft && Object.values(S.draft).some(v => Object.keys(v).length);
 function openDay() {
   const at = dlg.scrollTop, on = dlg.contains(document.activeElement) && document.activeElement.dataset, key = on && (on.chg ? `[data-chg="${on.chg}"]` : on.do ? `[data-do="${on.do}"]` : '') + (on.id ? `[data-id="${on.id}"]` : '') + (on.all ? '[data-all]' : '');
-  open(h`<div class="col dayw">${dayPanel()}<div class="foot"><button class="b o" data-do="discard" title="Verwerfen" aria-label="Änderungen verwerfen">${icon('x')}</button><button class="b p" data-do="apply" title="Übernehmen" aria-label="Änderungen übernehmen">${icon('check')}</button></div></div>`);
+  open(h`<div class="col dayw">${dayPanel()}<div class="acts"><button class="b p" data-do="apply">Speichern</button><button class="b o" data-do="discard">Abbrechen</button></div></div>`);
   if (key) $(key, dlg)?.focus({ preventScroll: true });
   dlg.scrollTop = at;
 }
@@ -449,7 +449,7 @@ A.apply = async () => {
     while (D.ranges.length) { const x = D.ranges[0]; await api('PUT', 'absence', { date: x.first, until: x.last, on: true, user: x.user }); D.ranges.shift(); }
     S.draft = null; dlg.close();
   } finally { S.busy = false; await V.kalender(); }
-  toast(merged ? 'Übernommen. Jemand hat eine Notiz gleichzeitig geändert, beide Fassungen stehen jetzt untereinander.' : 'Änderungen übernommen');
+  toast(merged ? 'Gespeichert. Jemand hat eine Notiz gleichzeitig geändert, beide Fassungen stehen jetzt untereinander.' : 'Änderungen gespeichert');
   const l = free.filter(n => !noted.includes(String(n.stand_id))); // gerade erst geschriebene Notizen bleiben
   if (l.length) { await dropNotes(l); await V.kalender(); }
 };

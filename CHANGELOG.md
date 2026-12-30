@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.14.1
+- Tagesfenster: Knöpfe „Speichern“ und „Abbrechen“ wie beim Termin statt der Symbole
+- Tage aus dem Vor- und Folgemonat im Kalender und die öffentliche Fußzeile wieder richtig dargestellt
+
 ## 1.14.0
 - Tagesfenster: Änderungen gelten erst mit „Übernehmen“ (Haken). „Verwerfen“ (Kreuz), Escape oder ein Tipp neben das Fenster schließen, ohne zu speichern.
 - Kurze Meldungen verdecken auf dem Handy keine Tage mehr für das Antippen
