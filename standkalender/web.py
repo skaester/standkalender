@@ -486,16 +486,16 @@ def by_token(token):
         raise gone
     if r["end"] < events.now().strftime(events.FMT):
         raise Err("Dieser Termin liegt in der Vergangenheit.")
-    return r
+    return r, rcpt
 
 
 @app.post("/api/decision")
 def decision_info():
-    r = by_token(body().get("token"))
+    r, _ = by_token(body().get("token"))
     start, end = req_span(r)
     info = day_of(r)
     # Ohne Anmeldung keine Kontaktdaten und keine fremden Termine, nur der Hinweis auf eine Überschneidung.
-    return ok(**{k: r[k] for k in ("stand", "persons", "status", "whole")}, start=start.strftime(events.FMT),
+    return ok(**{k: r[k] for k in ("stand", "persons", "status", "whole", "decided", "decided_by")}, start=start.strftime(events.FMT),
               end=end.strftime(events.FMT), warning=warning(r) if r["status"] == "open" else "",
               day_groups=info["groups"], day_persons=info["persons"])
 
@@ -503,9 +503,11 @@ def decision_info():
 @app.post("/api/decision/<action>")
 def decision_do(action):
     d = body()
-    r = by_token(d.get("token"))
+    r, rcpt = by_token(d.get("token"))
+    # Empfänger ohne eigenes Konto erscheinen mit ihrer Adresse.
+    u = db.one("SELECT name FROM users WHERE lower(email)=?", rcpt.lower())
     try:
-        return settle(r["id"], action, d.get("force"))
+        return settle(r["id"], action, d.get("force"), u["name"] if u else rcpt)
     except Err as e:
         if "conflicts" in e.extra:
             raise Err(e.text, 409, conflict=True) from None
@@ -803,10 +805,10 @@ def request_rows(where, *args):
 @app.post("/api/requests/<int:rid>/<action>")
 @need()
 def decide(rid, action):
-    return settle(rid, action, body().get("force"))
+    return settle(rid, action, body().get("force"), g.user["name"])
 
 
-def settle(rid, action, force):
+def settle(rid, action, force, by):
     if action not in ("confirm", "reject"):
         raise Err("Nicht gefunden.", 404)
     with db.tx():
@@ -823,8 +825,8 @@ def settle(rid, action, force):
             eid = events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
                                 signup=r["whole"], persons=r["persons"])
             db.run("UPDATE requests SET event_uid=(SELECT uid FROM events WHERE id=?) WHERE id=?", eid, rid)
-        db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
-               events.now().strftime(events.FMT), rid)
+        db.run("UPDATE requests SET status=?, decided=?, decided_by=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
+               events.now().strftime(events.FMT), by, rid)
     org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"], r["whole"])
     if action == "confirm":
         jobs.queue(r["email"], f"Termin bestätigt: {start:%d.%m.%Y}",

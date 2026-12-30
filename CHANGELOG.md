@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.6.0
+- Bearbeitete Anfragen zeigen, wer sie wann bestätigt oder abgelehnt hat
+
 ## 1.5.0
 - Eigenes Logo vor dem Namen und im Browser-Tab, auf Wunsch ein zweites für das dunkle Design
 - Rechte Spalte im internen Kalender lässt sich ausblenden

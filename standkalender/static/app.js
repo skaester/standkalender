@@ -297,6 +297,9 @@ F.request = async f => {
   $$('.d.sel').forEach(e => e.classList.remove('sel'));
 };
 
+/* „Bestätigt von … am …“. Ältere Anfragen kennen nur den Zeitpunkt. */
+const settled = r => `${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}${r.decided_by && ` von ${r.decided_by}`}${r.decided ? ` am ${stamp(r.decided)}` : ''}`;
+
 /* ---------- Entscheiden über den Link aus der E-Mail ---------- */
 async function decision() {
   const link = location.hash.slice(1), reject = link.endsWith('.ablehnen');
@@ -304,7 +307,7 @@ async function decision() {
   const box = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/intern#anfragen">Kontaktdaten im internen Bereich ansehen</a></div></main>`; };
   let d; try { d = await api('POST', 'decision', { token: S.token }); } catch (e) { box(h`<h2>Terminanfrage</h2><p>${e.message}</p>`); return; }
   const info = h`<p><b>${d.stand}</b><br>${full(d.start)}<br>${d.whole ? 'Schießzeit ' : ''}${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p>`;
-  if (d.status !== 'open') { box(h`<h2>${d.status === 'confirmed' ? 'Termin ist bestätigt' : 'Anfrage ist abgelehnt'}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.</p>`); return; }
+  if (d.status !== 'open') { box(h`<h2>${d.status === 'confirmed' ? 'Termin ist bestätigt' : 'Anfrage ist abgelehnt'}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.<br>${settled(d)}</p>`); return; }
   const btn = (act, text, main) => h`<button class="b ${main ? 'p' : 'o'}" data-do="settle" data-a="${act}" data-f="${d.warning ? 1 : 0}">${text}</button>`;
   const yes = btn('confirm', d.warning ? 'Trotzdem bestätigen und eintragen' : 'Bestätigen und eintragen', !reject), no = btn('reject', 'Anfrage ablehnen', reject);
   box(h`<h2>${reject ? 'Anfrage ablehnen?' : 'Termin bestätigen?'}</h2>${info}${d.day_groups > 0 && h`<p>Bisher angemeldet: ${groups(d.day_groups, d.day_persons)}</p>`}${d.warning && h`<p class="note">${d.warning}</p>`}${reject ? [no, yes] : [yes, no]}`);
@@ -491,7 +494,7 @@ V.anfragen = async () => {
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
   const info = requestHead; S.done = done;
   page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${requestInfo(r)}</div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
-  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<div class="row"><b>${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}</b><button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
+  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<b>${settled(r)}</b><div class="row"><button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
 };
 A.decide = async d => {
   leave();

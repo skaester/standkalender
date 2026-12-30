@@ -649,3 +649,24 @@ def test_logo():
     assert (r.data, r.mimetype) == (png, "image/png") and "immutable" in r.headers["Cache-Control"]
     a.api("DELETE", "admin/logo/light")
     assert list(logos()) == ["dark"] and C().get("/logo/light").status_code == 404
+
+
+def test_decided_by():
+    a, day = user(), monday()
+    mail_setup()
+    db.run("UPDATE users SET name='Admin Eins'")
+    row = lambda i: next(r for r in a.api("GET", "requests")["requests"] if r["id"] == i)
+    for i, (rcpt, act, by) in enumerate((("admin@example.org", "confirm", "Admin Eins"), ("extra@example.org", "reject", "extra@example.org")), 1):
+        db.run("DELETE FROM outbox")
+        C().api("POST", "public/requests", req(day, persons=1))
+        t = {k: v[0].removesuffix(".ablehnen") for k, v in tokens().items()}
+        assert C().api("POST", "decision", {"token": t[rcpt]})["decided_by"] == ""
+        C().api("POST", f"decision/{act}", {"token": t[rcpt]})
+        other = next(v for k, v in t.items() if k != rcpt)
+        assert "schon bearbeitet" in C().api("POST", "decision/confirm", {"token": other}, code=409)["error"]
+        assert row(i)["decided_by"] == by and C().api("POST", "decision", {"token": other})["decided_by"] == by
+        assert all(by not in m["body"] for m in db.all("SELECT body FROM outbox WHERE rcpt='max@example.org'"))
+    C().api("POST", "public/requests", req(day, persons=1))
+    a.api("POST", "requests/3/confirm", {})
+    assert row(3)["decided_by"] == "Admin Eins" and row(3)["decided"]
+    assert len(db.all("SELECT 1 FROM events")) == 2

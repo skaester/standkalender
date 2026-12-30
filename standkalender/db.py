@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -123,6 +123,8 @@ def migrate():
             _conn.execute("ALTER TABLE users ADD COLUMN last_login TEXT NOT NULL DEFAULT ''")
             # Von Hand eingetragene Personen bei "Teilweise belegt"
             _conn.execute("ALTER TABLE day_status ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
+        if v < 7:
+            _conn.execute("ALTER TABLE requests ADD COLUMN decided_by TEXT NOT NULL DEFAULT ''")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
