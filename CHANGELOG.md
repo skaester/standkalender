@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.7.0
+- Eingangsbestätigung per E-Mail an die anfragende Person
+- Abgelehnte Anfragen lassen sich intern doch noch bestätigen
+- Gäste können ihren Termin auf Wunsch selbst absagen (unter „System“ einschaltbar, zunächst aus)
+- Administratoren bekommen eine E-Mail, wenn ein automatisches Backup fehlschlägt
+
 ## 1.6.0
 - Bearbeitete Anfragen zeigen, wer sie wann bestätigt oder abgelehnt hat
 

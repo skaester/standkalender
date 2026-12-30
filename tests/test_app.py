@@ -119,7 +119,7 @@ def test_request_flow_and_recipients(monkeypatch):
                                 "notify": ["Extra@example.org", "admin@example.org"]})
     C().api("POST", "public/requests", req(day))
     mails = db.all("SELECT * FROM outbox")
-    assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org"]
+    assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org", "max@example.org"]
     assert not any(x in m["body"] + m["html"] for m in mails for x in ("Max", "max@", "5550142"))
     a.api("POST", "events", ev(day, "11:00", "13:00"))
     r = a.api("GET", "requests")["requests"][0]
@@ -133,7 +133,7 @@ def test_request_flow_and_recipients(monkeypatch):
     sent = []
     monkeypatch.setattr(jobs, "deliver", lambda *x: sent.append(x))
     jobs.send_mails()
-    assert len(sent) == 3 and not db.all("SELECT * FROM outbox")
+    assert len(sent) == 4 and not db.all("SELECT * FROM outbox")
     # Das SMTP-Passwort verlässt den Server nicht und wandert nicht zu einem anderen Host.
     assert a.api("GET", "admin/system")["smtp"]["password"] == ""
     a.api("PUT", "admin/mail", {"host": "evil.example.org", "port": 587, "security": "starttls", "user": "u",
@@ -313,7 +313,8 @@ def mail_setup():
 
 def tokens():
     import re
-    return {m["rcpt"]: re.findall(r"/anfrage#(\S+)", m["body"]) for m in db.all("SELECT * FROM outbox")}
+    return {m["rcpt"]: re.findall(r"/anfrage#(\S+)", m["body"]) for m in db.all("SELECT * FROM outbox")
+            if "/anfrage#" in m["body"]}
 
 
 def test_decide_from_mail():
@@ -374,6 +375,7 @@ def test_mail_has_both_formats(monkeypatch):
     C().api("POST", "public/requests", req(monday()))
     jobs.send_mails()
     kinds = {m["To"]: [p.get_content_type() for p in m.walk()] for m in sent}
+    assert kinds.pop("max@example.org") == ["text/plain"]  # Eingangsbestätigung
     assert kinds == {"admin@example.org": ["multipart/alternative", "text/plain", "text/html"],
                      "extra@example.org": ["multipart/alternative", "text/plain", "text/html"]}
 
@@ -509,7 +511,7 @@ def test_no_recipients_no_mail():
     mail_setup()
     db.put("notify", [])
     C().api("POST", "public/requests", req(monday()))
-    assert not db.all("SELECT * FROM outbox")
+    assert [m["rcpt"] for m in db.all("SELECT * FROM outbox")] == ["max@example.org"]
 
 
 def test_vacation_days_public():
@@ -670,3 +672,98 @@ def test_decided_by():
     a.api("POST", "requests/3/confirm", {})
     assert row(3)["decided_by"] == "Admin Eins" and row(3)["decided"]
     assert len(db.all("SELECT 1 FROM events")) == 2
+
+
+def test_confirm_after_rejection():
+    a, day = user(), monday()
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    tok = tokens()["admin@example.org"][0]
+    go = lambda code=200, **kw: a.api("POST", "requests/1/confirm", {"again": True} | kw, code=code)
+    go(409)  # noch offen
+    a.api("POST", "requests/1/reject", {})
+    a.api("POST", "requests/1/confirm", {}, code=409)
+    C().api("POST", "decision/confirm", {"token": tok, "again": True, "force": True}, code=409)  # nicht über den Link
+    row = lambda: a.api("GET", "requests")["requests"][0]
+    assert row()["again"] and not row()["objections"]
+    db.run("UPDATE stands SET capacity=2")
+    assert row()["objections"] and "Plätzen" in go(409)["error"]
+    db.run("DELETE FROM outbox")
+    go(force=True)
+    m = db.all("SELECT * FROM outbox")
+    assert [x["rcpt"] for x in m] == ["max@example.org"] and "früheren Absage" in m[0]["body"]
+    assert row()["status"] == "confirmed" and row()["event"] and not row()["again"]
+    go(409, force=True)
+    assert len(db.all("SELECT * FROM events")) == 1
+    db.run("UPDATE stands SET capacity=0")
+    C().api("POST", "public/requests", req(day))
+    a.api("POST", "requests/2/reject", {})
+    db.run("UPDATE requests SET start='2020-01-06T09:00', end='2020-01-06T19:00' WHERE id=2")
+    a.api("POST", "requests/2/confirm", {"again": True}, code=400)
+
+
+def test_guest_cancel(monkeypatch):
+    import re
+    a, day = user(), monday()
+    mail_setup()
+    def booked(i):
+        db.run("DELETE FROM outbox")
+        C().api("POST", "public/requests", req(day))
+        first = db.one("SELECT * FROM outbox WHERE rcpt='max@example.org'")
+        assert "NICHT bestätigt" in first["body"] and "Max" not in first["body"] and "/absage" not in first["body"]
+        db.run("DELETE FROM outbox")
+        a.api("POST", f"requests/{i}/confirm", {})
+        found = re.findall(r"/absage#(\S+)", db.one("SELECT * FROM outbox WHERE rcpt='max@example.org'")["body"])
+        db.run("DELETE FROM outbox")
+        return found
+    send = lambda path, t, code=200: C().api("POST", path, {"token": t}, code=code)
+    assert booked(1) == []  # zunächst aus
+    C().api("PUT", "admin/guest-cancel", {"on": True}, code=401)
+    a.api("PUT", "admin/guest-cancel", {"on": True})
+    [t] = booked(2)
+    info = send("cancel", t)
+    assert info["persons"] == 4 and not info["done"] and "Max" not in str(info)
+    assert len(db.all("SELECT * FROM events")) == 2  # Ansehen ändert nichts
+    for bad in ("", "x", t[:-2] + "aa", None, 5):
+        send("cancel/confirm", bad, 404)
+    a.api("PUT", "admin/guest-cancel", {"on": False})
+    assert "direkt bei uns" in send("cancel/confirm", t, 403)["error"]
+    a.api("PUT", "admin/guest-cancel", {"on": True})
+    start = dt.datetime.combine(day, events.day_hours(day)[1].time())
+    with monkeypatch.context() as mp:
+        mp.setattr(events, "now", lambda: start)
+        send("cancel/confirm", t, 409)
+    send("cancel/confirm", t)
+    send("cancel/confirm", t)  # zweimal tippen schadet nicht
+    assert send("cancel", t)["done"] and len(db.all("SELECT * FROM events")) == 1
+    m = db.all("SELECT * FROM outbox")
+    assert sorted(x["rcpt"] for x in m) == ["admin@example.org", "extra@example.org"] and "Max" not in m[0]["body"]
+    r = next(r for r in a.api("GET", "requests")["requests"] if r["id"] == 2)
+    assert r["status"] == "cancelled" and not r["again"]
+    a.api("POST", "requests/2/confirm", {"again": True}, code=409)
+    [t] = booked(3)
+    db.run("DELETE FROM events")
+    send("cancel/confirm", t, 404)  # intern schon gelöscht
+
+
+def test_backup_failure_mail(monkeypatch):
+    user()
+    user("zwei@example.org", "user")
+    mail_setup()
+    def broken():
+        raise OSError(28, "voll")
+    monkeypatch.setattr(jobs.backup, "create", broken)
+    monkeypatch.setattr(jobs, "send_mails", lambda: None)
+    class Stop(Exception):
+        pass
+    rounds = []
+    def wait(_):
+        rounds.append(1)
+        if len(rounds) == 3:
+            raise Stop
+    monkeypatch.setattr(jobs.wake, "wait", wait)
+    db.put("last_auto_backup", "")
+    with pytest.raises(Stop):
+        jobs.loop()
+    m = db.all("SELECT * FROM outbox")
+    assert [x["rcpt"] for x in m] == ["admin@example.org"] and "fehlgeschlagen" in m[0]["subject"] and "OSError" in db.get("backup_error")

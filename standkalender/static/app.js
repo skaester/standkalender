@@ -291,14 +291,14 @@ function requestForm() {
 A.pick = d => { S.day = d.d; drawPublic(); if (innerWidth < 761) $('#req').scrollIntoView({ behavior: 'smooth' }); };
 F.request = async f => {
   const d = formData(f), x = S.cfg.hours[wday(S.day)], id = +(d.stand || S.stand);
-  await api('POST', 'public/requests', { ...d, persons: +d.persons, stand: id, date: S.day });
-  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${S.cfg.stands.find(s => s.id === id)?.name}<br>${full(S.day)}<br>Schießzeit ${x.from} bis ${x.to} Uhr<br>${people(d.persons)}</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.</p></div>`;
+  const r = await api('POST', 'public/requests', { ...d, persons: +d.persons, stand: id, date: S.day });
+  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${S.cfg.stands.find(s => s.id === id)?.name}<br>${full(S.day)}<br>Schießzeit ${x.from} bis ${x.to} Uhr<br>${people(d.persons)}</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.${r.mail && ' Du bekommst gleich eine E-Mail, dass die Anfrage eingegangen ist.'}</p></div>`;
   S.day = '';
   $$('.d.sel').forEach(e => e.classList.remove('sel'));
 };
 
 /* „Bestätigt von … am …“. Ältere Anfragen kennen nur den Zeitpunkt. */
-const settled = r => `${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}${r.decided_by && ` von ${r.decided_by}`}${r.decided ? ` am ${stamp(r.decided)}` : ''}`;
+const settled = r => r.status === 'cancelled' ? `Vom Gast abgesagt am ${stamp(r.decided)}` : `${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}${r.decided_by && ` von ${r.decided_by}`}${r.decided ? ` am ${stamp(r.decided)}` : ''}`;
 
 /* ---------- Entscheiden über den Link aus der E-Mail ---------- */
 async function decision() {
@@ -307,7 +307,7 @@ async function decision() {
   const box = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/intern#anfragen">Kontaktdaten im internen Bereich ansehen</a></div></main>`; };
   let d; try { d = await api('POST', 'decision', { token: S.token }); } catch (e) { box(h`<h2>Terminanfrage</h2><p>${e.message}</p>`); return; }
   const info = h`<p><b>${d.stand}</b><br>${full(d.start)}<br>${d.whole ? 'Schießzeit ' : ''}${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p>`;
-  if (d.status !== 'open') { box(h`<h2>${d.status === 'confirmed' ? 'Termin ist bestätigt' : 'Anfrage ist abgelehnt'}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.<br>${settled(d)}</p>`); return; }
+  if (d.status !== 'open') { box(h`<h2>${{ confirmed: 'Termin ist bestätigt', rejected: 'Anfrage ist abgelehnt', cancelled: 'Termin wurde abgesagt' }[d.status]}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.<br>${settled(d)}</p>`); return; }
   const btn = (act, text, main) => h`<button class="b ${main ? 'p' : 'o'}" data-do="settle" data-a="${act}" data-f="${d.warning ? 1 : 0}">${text}</button>`;
   const yes = btn('confirm', d.warning ? 'Trotzdem bestätigen und eintragen' : 'Bestätigen und eintragen', !reject), no = btn('reject', 'Anfrage ablehnen', reject);
   box(h`<h2>${reject ? 'Anfrage ablehnen?' : 'Termin bestätigen?'}</h2>${info}${d.day_groups > 0 && h`<p>Bisher angemeldet: ${groups(d.day_groups, d.day_persons)}</p>`}${d.warning && h`<p class="note">${d.warning}</p>`}${reject ? [no, yes] : [yes, no]}`);
@@ -315,6 +315,20 @@ async function decision() {
 A.settle = async d => {
   let r; try { r = await api('POST', 'decision/' + d.a, { token: S.token, force: d.f === '1' }); } catch (e) { await decision(); $('.err').textContent = e.message; return; }
   $('.login .col').innerHTML = h`<h2>${d.a === 'confirm' ? 'Termin bestätigt' : 'Anfrage abgelehnt'}</h2><p role="status">${d.a === 'confirm' && 'Der Termin steht jetzt im Kalender. '}${r.mail ? 'Die anfragende Person bekommt eine E-Mail.' : 'Es ist kein E-Mail-Versand eingerichtet.'}</p><a href="/intern">Zum internen Bereich</a>`;
+};
+
+/* ---------- Absagen über den Link aus der Bestätigung ---------- */
+const guestBox = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/">Zum öffentlichen Kalender</a></div></main>`; };
+const cancelled = h`<h2>Termin abgesagt</h2><p role="status">Danke, dass du Bescheid gibst. Der Termin ist abgesagt.</p>`;
+async function guestCancel() {
+  S.token = location.hash.slice(1);
+  let d; try { d = await api('POST', 'cancel', { token: S.token }); } catch (e) { guestBox(h`<h2>Termin absagen</h2><p>${e.message}</p>`); return; }
+  if (d.done) { guestBox(cancelled); return; }
+  guestBox(h`<h2>Termin absagen?</h2><p><b>${d.stand}</b><br>${full(d.start)}<br>${d.whole ? 'Schießzeit ' : ''}${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p><p class="mut">Das lässt sich nicht rückgängig machen. Für einen neuen Termin stellst du einfach eine neue Anfrage.</p><button class="b p" data-do="guestCancel">Termin absagen</button>`);
+}
+A.guestCancel = async () => {
+  try { await api('POST', 'cancel/confirm', { token: S.token }); } catch (e) { await guestCancel(); if (e.code && e.code < 500) return; $('.err').textContent = e.message; return; }
+  guestBox(cancelled);
 };
 
 /* ---------- Anmeldung ---------- */
@@ -494,13 +508,19 @@ V.anfragen = async () => {
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
   const info = requestHead; S.done = done;
   page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${requestInfo(r)}</div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
-  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<b>${settled(r)}</b><div class="row"><button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
+  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<b>${settled(r)}</b><div class="row wrap">${r.again && h`<button class="b p s" data-do="again" data-id="${r.id}">Doch bestätigen</button>`}<button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
 };
 A.decide = async d => {
   leave();
   if (d.a === 'reject' && !await ask('Anfrage ablehnen?', 'Die anfragende Person erhält eine Absage per E-Mail, wenn der Versand eingerichtet ist.', 'Ablehnen')) return;
   let r; if (!await forced(async force => { r = await api('POST', `requests/${d.id}/${d.a}`, { force }); })) return;
   toast((d.a === 'confirm' ? 'Bestätigt und eingetragen.' : 'Abgelehnt.') + (r.mail ? ' E-Mail wird gesendet.' : ' Es ist kein E-Mail-Versand eingerichtet.')); await done();
+};
+A.again = async d => {
+  const r = S.done.find(x => x.id === +d.id), warn = r.objections.length > 0;
+  if (!await ask('Doch bestätigen?', `${r.name}\n${r.stand}\n${range(r)}\n\nDer Termin wird eingetragen. Die Person bekommt eine E-Mail, dass er entgegen der früheren Absage doch stattfindet.`, warn ? 'Trotzdem bestätigen' : 'Bestätigen', r.objections.map(t => h`<p class="err">${t}</p>`))) return;
+  let o; if (!await forced(async force => { o = await api('POST', `requests/${d.id}/confirm`, { again: true, force: force || warn }); })) return;
+  toast('Bestätigt und eingetragen.' + (o.mail ? ' E-Mail wird gesendet.' : ' Es ist kein E-Mail-Versand eingerichtet.')); await V.anfragen();
 };
 A.delRequest = async d => {
   const r = S.done.find(x => x.id === +d.id), e = r.event; let cancel = false;
@@ -631,7 +651,8 @@ V.system = async () => {
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
   <form class="col" data-form="mail"><label>Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
-  <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
+  <section class="col"><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</section>
+  <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte und abgesagte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
   showEvery();
 };
 const showEvery = () => { const f = $('[data-form=backup]'); if (f) $$('[data-every]', f).forEach(e => { e.hidden = e.dataset.every !== f.elements.every.value; }); };
@@ -682,6 +703,7 @@ const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${
 A.restore = d => restoreForm(d.n); A.restoreUp = () => restoreForm('');
 F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); paint(document.documentElement, S.cfg.colors); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
 F.mail = async f => { const d = formData(f); await api('PUT', 'admin/mail', { ...d, port: +d.port, notify: d.notify.split(/[\s,;]+/).filter(Boolean) }); toast('Gespeichert'); await V.system(); };
+A.cancelOn = async (d, e) => { const on = e.checked; try { await api('PUT', 'admin/guest-cancel', { on }); } catch (x) { e.checked = !on; throw x; } toast(on ? 'Gäste dürfen selbst absagen' : 'Absagen durch Gäste ausgeschaltet'); };
 A.testMail = async () => { toast('Testmail gesendet an ' + (await api('POST', 'admin/mail/test')).to); };
 F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy', { ...d, retention_days: +d.retention_days, retention_rejected_days: +d.retention_rejected_days }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.system(); };
 
@@ -690,6 +712,7 @@ F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy'
   try { S.cfg = await api('GET', 'public/config'); } catch (e) { root.textContent = e.message; return; }
   document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); tabIcon(); S.month = S.cfg.today.slice(0, 7);
   if (location.pathname === '/anfrage') await decision();
+  else if (location.pathname === '/absage') await guestCancel();
   else if (location.pathname === '/intern') {
     let me; try { me = (await api('GET', 'me')).me; } catch { login(); return; }
     enter(me);

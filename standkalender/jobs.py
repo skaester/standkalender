@@ -59,7 +59,7 @@ def cleanup():
     """Löscht Kontaktdaten nach den eingestellten Fristen und entfernt Namen aus vergangenen Fremdbuchungen."""
     cut = lambda key: (events.now() - dt.timedelta(days=int(db.get(key)))).strftime(events.FMT)
     old = cut("retention_days")
-    db.run("DELETE FROM requests WHERE end<? OR (status='rejected' AND decided<?)", old, cut("retention_rejected_days"))
+    db.run("DELETE FROM requests WHERE end<? OR (status IN ('rejected','cancelled') AND decided<?)", old, cut("retention_rejected_days"))
     db.run("DELETE FROM day_status WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     for e in db.all("SELECT * FROM events WHERE external=1 AND recurring=0 AND end<?", old):
         text = events.build("Externe Buchung", "", dt.datetime.fromisoformat(e["start"]),
@@ -94,6 +94,19 @@ def daily_backup():
         backup.create()
 
 
+def backup_failed(e):
+    """Merkt sich den Fehler und schreibt allen Administratoren. Der nächste Versuch folgt erst beim nächsten Termin."""
+    db.put("backup_error", f"{events.now():%d.%m.%Y %H:%M}: {type(e).__name__}")
+    last = db.get("last_backup")
+    last = f"{dt.datetime.fromisoformat(last):%d.%m.%Y, %H:%M} Uhr" if last else "noch keines"
+    for u in db.all("SELECT email FROM users WHERE role='admin'"):
+        queue(u["email"], "Backup fehlgeschlagen",
+              f"Das automatische Backup vom {events.now():%d.%m.%Y, %H:%M} Uhr ist fehlgeschlagen ({type(e).__name__}).\n\n"
+              f"Letztes erfolgreiches Backup: {last}\nNächster Versuch: {backup_due(1):%d.%m.%Y, %H:%M} Uhr\n\n"
+              "Häufigste Ursache ist zu wenig freier Speicherplatz. Bitte im internen Bereich unter „System“ auf "
+              "„Jetzt sichern“ klicken und prüfen, ob es wieder klappt.\n")
+
+
 def loop():
     while True:
         for job in (send_mails, cleanup, daily_backup):
@@ -102,7 +115,10 @@ def loop():
             except Exception as e:
                 log.exception("Aufgabe %s fehlgeschlagen", job.__name__)
                 if job is daily_backup:
-                    db.put("backup_error", f"{events.now():%d.%m.%Y %H:%M}: {type(e).__name__}")
+                    try:
+                        backup_failed(e)
+                    except Exception:
+                        log.exception("Der Backup-Fehler ließ sich nicht melden")
         wake.wait(60)
         wake.clear()
 

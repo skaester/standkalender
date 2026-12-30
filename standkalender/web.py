@@ -290,6 +290,7 @@ def on_crash(e):
 @app.get("/")
 @app.get("/intern")
 @app.get("/anfrage")
+@app.get("/absage")
 def index():
     return app.send_static_file("index.html")
 
@@ -332,7 +333,7 @@ def default_privacy():
     return (f"Welche Daten wir verarbeiten\nBei einer Terminanfrage speichern wir Name, E-Mail-Adresse, Telefonnummer, "
             f"Wunschtermin, Personenzahl und deine Nachricht. Wir nutzen sie nur, um die Anfrage zu bearbeiten.\n\n"
             f"Wie lange wir sie speichern\nKontaktdaten löschen wir {db.get('retention_days')} Tage nach dem Termin, "
-            f"abgelehnte Anfragen nach {db.get('retention_rejected_days')} Tagen. In verschlüsselten Backups können sie "
+            f"abgelehnte und abgesagte Anfragen nach {db.get('retention_rejected_days')} Tagen. In verschlüsselten Backups können sie "
             f"bis zu deren Löschung enthalten sein.\n\nWas öffentlich ist\nDer öffentliche Kalender zeigt nur, ob ein "
             f"Stand frei, teilweise belegt, ausgebucht oder geschlossen ist.\n\nCookies und Dienste\nWir setzen kein Tracking ein und "
             f"laden keine Inhalte von anderen Anbietern. Ein Cookie wird nur bei der internen Anmeldung gesetzt.\n\n"
@@ -429,7 +430,12 @@ def public_request():
     # Kontaktdaten stehen absichtlich nicht in der Benachrichtigung.
     notify_new(db.one("SELECT * FROM requests WHERE id=?", rid), when(s, start, end, persons, True),
                f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}")
-    return ok()
+    # Ohne Name und Nachricht, damit niemand über das Formular eigene Texte an fremde Adressen schicken kann.
+    jobs.queue(mail, f"Anfrage eingegangen: {start:%d.%m.%Y}",
+               f"Guten Tag,\n\ndeine Terminanfrage ist bei uns eingegangen.\n\n{when(s, start, end, persons, True)}\n\n"
+               f"Der Termin ist noch NICHT bestätigt. Wir prüfen die Anfrage und melden uns.\n\n"
+               f"Du hast nichts angefragt? Dann kannst du diese E-Mail ignorieren.\n\n{db.get('org')}\n")
+    return ok(mail=bool(db.get("smtp")["host"]))
 
 
 def notify_new(r, info, subject):
@@ -512,6 +518,69 @@ def decision_do(action):
         if "conflicts" in e.extra:
             raise Err(e.text, 409, conflict=True) from None
         raise
+
+
+# --- Absagen über den Link aus der Bestätigung ------------------------------------------------------------------------
+
+def cancel_signer():
+    return URLSafeSerializer(db.get("secret"), salt="absage")
+
+
+def cancel_link(r):
+    """Absatz mit dem persönlichen Link, leer solange Gäste nicht selbst absagen dürfen."""
+    if not (db.get("guest_cancel") and BASE_URL):
+        return ""
+    return f"Du kannst doch nicht kommen? Hier kannst du den Termin absagen:\n{BASE_URL}/absage#{cancel_signer().dumps([r['id'], fingerprint(r)])}\n\n"
+
+
+def by_cancel_token(token):
+    """Anfrage und Termin zum Link. Der Termin fehlt, wenn schon abgesagt wurde."""
+    gone = Err("Dieser Link ist nicht mehr gültig.", 404)
+    try:
+        rid, mark = cancel_signer().loads(token if isinstance(token, str) else "")
+    except (BadData, ValueError, TypeError):
+        raise gone from None
+    r = db.one("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE r.id=?", rid)
+    if not r or fingerprint(r) != mark:
+        raise gone
+    if r["status"] == "cancelled":
+        return r, None
+    if not db.get("guest_cancel"):
+        raise Err("Absagen über diesen Link sind nicht möglich. Bitte melde dich direkt bei uns.", 403)
+    e = event_of(r)[0] if r["status"] == "confirmed" else None
+    if not e:
+        raise Err("Dieser Termin steht nicht mehr im Kalender. Bei Fragen melde dich bitte direkt bei uns.", 404)
+    if e["start"] <= events.now().strftime(events.FMT):
+        raise Err("Der Termin hat schon begonnen oder ist vorbei. Bitte melde dich direkt bei uns.", 409)
+    return r, e
+
+
+@app.post("/api/cancel")
+def cancel_info():
+    r, e = by_cancel_token(body().get("token"))
+    if not e:
+        return ok(done=True)
+    return ok(done=False, stand=e["stand"], start=e["start"], end=e["end"], whole=e["signup"], persons=r["persons"])
+
+
+@app.post("/api/cancel/confirm")
+def cancel_do():
+    with db.tx():
+        r, e = by_cancel_token(body().get("token"))
+        if not e:
+            return ok()
+        db.run("DELETE FROM events WHERE id=?", e["id"])
+        db.run("UPDATE requests SET status='cancelled', decided=? WHERE id=?", events.now().strftime(events.FMT), r["id"])
+    start, end = (dt.datetime.fromisoformat(e[k]) for k in ("start", "end"))
+    x = events.days([e["stand_id"]], start.date(), 1)[e["stand_id"]][start.date().isoformat()]
+    text = f"Ein Gast hat einen bestätigten Termin selbst abgesagt.\n\n{when({'name': e['stand']}, start, end, r['persons'], e['signup'])}\n\n"
+    text += ("Der Tag steht im Kalender von Hand auf „Ausgebucht“. Ändere den Status, wenn die Plätze wieder angefragt werden sollen.\n"
+             if x["manual"] == "full" else "Der Termin ist aus dem Kalender entfernt.\n")
+    if BASE_URL:
+        text += f"\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
+    for rcpt in db.get("notify"):
+        jobs.queue(rcpt, f"Termin abgesagt: {e['stand']}, {start:%d.%m.%Y}", text)
+    return ok()
 
 
 def people(n):
@@ -793,6 +862,9 @@ def request_rows(where, *args):
         if r["status"] == "confirmed":
             e, r["unclear"] = event_of(r)
             r["event"] = e and {"start": e["start"], "end": e["end"], "stand": e["stand"], "upcoming": upcoming(e)}
+        r["again"] = r["status"] == "rejected" and r["end"] > events.now().strftime(events.FMT)
+        if r["again"]:
+            r["objections"] = objections(r)
         if r["status"] == "open":
             at, info = req_span(r), day_of(r)
             r["start"], r["end"] = (x.strftime(events.FMT) for x in at)
@@ -805,17 +877,21 @@ def request_rows(where, *args):
 @app.post("/api/requests/<int:rid>/<action>")
 @need()
 def decide(rid, action):
-    return settle(rid, action, body().get("force"), g.user["name"])
+    d = body()
+    return settle(rid, action, d.get("force"), g.user["name"], d.get("again") is True)
 
 
-def settle(rid, action, force, by):
-    if action not in ("confirm", "reject"):
+def settle(rid, action, force, by, again=False):
+    """Entscheidet eine offene Anfrage. Mit again wird eine schon abgelehnte doch noch bestätigt."""
+    if action not in ("confirm", "reject") or again and action != "confirm":
         raise Err("Nicht gefunden.", 404)
     with db.tx():
         r = fetch("requests", rid)
-        if r["status"] != "open":
+        if r["status"] != ("rejected" if again else "open"):
             raise Err("Diese Anfrage wurde schon bearbeitet.", 409)
         start, end = req_span(r)
+        if again and end <= events.now():
+            raise Err("Dieser Termin ist schon vorbei.")
         if action == "confirm":
             if objections(r) and force is not True:
                 raise Err(" ".join(objections(r)), 409, conflicts=[])
@@ -830,7 +906,9 @@ def settle(rid, action, force, by):
     org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"], r["whole"])
     if action == "confirm":
         jobs.queue(r["email"], f"Termin bestätigt: {start:%d.%m.%Y}",
-                   f"Guten Tag {r['name']},\n\ndein Termin ist bestätigt.\n\n{info}\n\n{org}\n")
+                   f"Guten Tag {r['name']},\n\n"
+                   + ("entgegen unserer früheren Absage kann dein Termin doch stattfinden. Er ist hiermit bestätigt."
+                      if again else "dein Termin ist bestätigt.") + f"\n\n{info}\n\n{cancel_link(r)}{org}\n")
     else:
         jobs.queue(r["email"], f"Terminanfrage für den {start:%d.%m.%Y}",
                    f"Guten Tag {r['name']},\n\nleider können wir diesen Termin nicht anbieten.\n\n{info}\n\n{org}\n")
@@ -1090,11 +1168,11 @@ def del_user(uid):
 @need("admin")
 def system():
     s = db.get("smtp")
-    return ok(smtp=s | {"password": "", "has_password": bool(s["password"])}, notify=db.get("notify"), backup_next=jobs.backup_due(1).strftime(events.FMT),
+    return ok(smtp=s | {"password": "", "has_password": bool(s["password"])}, notify=db.get("notify"), backup_next=jobs.backup_due(1).strftime(events.FMT), public_url=bool(BASE_URL),
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
-                                        "retention_days", "retention_rejected_days", "imprint", "privacy")})
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel")})
 
 
 @app.put("/api/admin/mail")
@@ -1123,6 +1201,13 @@ def save_mail():
     return ok()
 
 
+@app.put("/api/admin/guest-cancel")
+@need("admin")
+def save_guest_cancel():
+    db.put("guest_cancel", body().get("on") is True)
+    return ok()
+
+
 @app.post("/api/admin/mail/test")
 @need("admin")
 def test_mail():
@@ -1140,7 +1225,7 @@ def test_mail():
 def save_privacy():
     d = body()
     vals = {"retention_days": number(d, "retention_days", 0, 3650, "Kontaktdaten löschen"),
-            "retention_rejected_days": number(d, "retention_rejected_days", 0, 3650, "Abgelehnte Anfragen löschen"),
+            "retention_rejected_days": number(d, "retention_rejected_days", 0, 3650, "Abgelehnte und abgesagte Anfragen löschen"),
             "imprint": text(d, "imprint", "Impressum", 10000, False), "privacy": text(d, "privacy", "Datenschutz", 30000, False)}
     if vals["privacy"] == default_privacy():
         vals["privacy"] = ""

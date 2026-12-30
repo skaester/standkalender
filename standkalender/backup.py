@@ -49,11 +49,15 @@ def create(tag=""):
         data = Fernet(k["key"]).encrypt(f.read_bytes())
     name = f"standkalender-{events.now():%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.skb"
     part = folder() / (name + ".part")
-    with open(part, "wb") as out:
-        out.write(MAGIC + bytes.fromhex(k["salt"]) + data)
-        out.flush()
-        os.fsync(out.fileno())
-    part.replace(folder() / name)
+    try:
+        with open(part, "wb") as out:
+            out.write(MAGIC + bytes.fromhex(k["salt"]) + data)
+            out.flush()
+            os.fsync(out.fileno())
+        part.replace(folder() / name)
+    except BaseException:
+        part.unlink(missing_ok=True)  # sonst belegen halbe Dateien bei voller Festplatte weiter Platz
+        raise
     db.put("last_backup", events.now().strftime(events.FMT))
     db.put("backup_error", "")
     for old in listing()[max(1, int(db.get("backup_keep"))):]:
