@@ -947,3 +947,19 @@ def test_event_links_to_request():
     assert get()["Max Muster"]["request"] == 1
     a.api("DELETE", "requests/1")
     assert get()["Max Muster"]["request"] is None
+
+
+def test_free_offers_to_drop_notes():
+    a, day = user(), monday()
+    nxt = str(day + dt.timedelta(days=2))
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True}, {"name": "B", "active": True}]})
+    a.api("PUT", "note", {"dates": [str(day), nxt], "stands": [1], "note": "Alt"})
+    st = lambda s, ids=(1,), **kw: a.api("PUT", "day", {"date": str(day), "status": s, "stands": list(ids)} | kw)["notes"]
+    assert st("full") == [] and st("partial") == [] and st("closed") == []
+    assert st(None) == st("free") == st("free", (1, 2)) == [{"stand_id": 1, "date": str(day), "note": "Alt"}]
+    assert st("free", (2,)) == []
+    assert [n["date"] for n in st("free", dates=[str(day), nxt])] == [str(day), nxt]
+    a.api("POST", "events", ev(day))
+    assert st(None) == []  # nicht frei, weil es einen Termin gibt
+    assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Anders"})["note"]["note"] == "Alt"
+    assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Alt"})["note"] is None

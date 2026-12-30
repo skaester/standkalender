@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.10.0
+- Wird ein Stand auf „Frei“ gestellt, lässt sich seine Notiz gleich mit löschen
+- Kräftigeres Notizsymbol im Kalender
+- Abmelden als Symbol oben rechts
+
 ## 1.9.0
 - Mehrere Tage mit Strg + Klick auswählen und gemeinsam bearbeiten: Status, Termin, Notiz und „Keine Zeit“
 - Notiz je Stand und Tag, sichtbar nur intern

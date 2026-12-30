@@ -16,12 +16,13 @@ const PATHS = {
   sync: 'M20 11A8 8 0 0 0 6 6L4 8M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
   light: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5',
   dark: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z', system: 'M3 5h18v12H3zM8 21h8', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7',
-  note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 8.5h7M8.5 12h4',
+  out: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
   edit: 'M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M18 3.5a2 2 0 0 1 2.7 2.7L12 15l-4 1 1-4z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
   eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
+const noteIcon = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path class="nb" d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path class="nc" d="M21 14h-5a2 2 0 0 0-2 2v5z"/><path class="nl" d="M7.5 8.5h9M7.5 12.5h6"/></svg>');
 const NAMES = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', closed: 'Geschlossen' };
 const SHORT = { ...NAMES, partial: 'Teilweise' };
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -178,10 +179,10 @@ function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML
 A.close = () => dlg.close();
 let answer;
 /* Rückfrage; liefert true bei Zustimmung. */
-function ask(title, text, yes, extra) {
+function ask(title, text, yes, extra, no = 'Abbrechen') {
   return new Promise(ok => {
     answer = ok;
-    open(h`<div class="col"><h2>${title}</h2><p class="pre">${text}</p>${extra}<div class="row wrap"><button class="b p" data-do="yes">${yes}</button><button class="b o" data-do="close">Abbrechen</button></div></div>`);
+    open(h`<div class="col"><h2>${title}</h2><p class="pre">${text}</p>${extra}<div class="row wrap"><button class="b p" data-do="yes">${yes}</button><button class="b o" data-do="close">${no}</button></div></div>`);
   });
 }
 A.yes = () => { const a = answer; answer = null; dlg.close(); a?.(true); };
@@ -362,10 +363,11 @@ async function route() {
   S.focus = +id || 0; S.multi.clear(); S.view = v; S.seq++; await V[v]();
 }
 addEventListener('hashchange', () => { if (S.me && !S.me.must_change) guarded(route, null, []); });
+const logoutBtn = h`<button class="ic out" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
 function page(content, right = '') {
   const n = S.open;
-  root.innerHTML = h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b><br><button class="lnk" style="color:inherit" data-do="logout">Abmelden</button></div></div></div>
-  <main class="main col" style="gap:26px"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${content}</main></div>`;
+  root.innerHTML = h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
+  <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${logoutBtn}</div>${content}</main></div>`;
   const on = $('.side a.on'); if (on) $('.side nav').scrollLeft = on.offsetLeft - 60;
 }
 
@@ -413,7 +415,7 @@ function drawCalendar() {
     const notes = picked().map(p => [p, noteOf(p.id, s)]).filter(n => n[1]), hint = notes.map(([p, n]) => picked().length > 1 ? `${p.name}: ${n.note}` : n.note).join('\n');
     const off = awayOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, notes.length > 0 && 'mit Notiz', S.multi.has(s) && 'ausgewählt'].filter(Boolean).join(', ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${icon('note')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
+    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen.</p></div><div class="col" id="day">${S.multi.size ? multiInfo() : dayInfo()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
@@ -526,9 +528,10 @@ const mStands = d => d.stand ? [+d.stand] : S.cal.stands.map(s => s.id);
 F.mStatus = async f => {
   const d = formData(f), days = marked(); leave();
   const send = force => api('PUT', 'day', { dates: days, stands: mStands(d), status: d.status || null, force });
-  let asked = false;
-  if (!await forced(async force => { asked = force; await send(force); }, 'Trotzdem schließen')) { openDay(); S.back = false; return; }
+  let asked = false, r;
+  if (!await forced(async force => { asked = force; r = await send(force); }, 'Trotzdem schließen')) { openDay(); S.back = false; return; }
   if (asked) await done(); else { S.back = false; await quiet(); }
+  if (r.notes.length) { await dropNotes(r.notes); await V.kalender(); openDay(); }
   toast(`Status für ${nDays()} gespeichert`);
 };
 F.mNote = async f => { const d = formData(f); await api('PUT', 'note', { dates: marked(), stands: mStands(d), note: d.note, append: true }); f.elements.note.value = ''; await quiet(); toast(`Notiz an ${count(S.multi.size, 'Tag', 'Tagen')} hinzugefügt`); };
@@ -572,13 +575,27 @@ A.day = async d => {
   const jump = d.d.slice(0, 7) !== S.month, load = showDay(d.d);
   if (jump && mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); } else await load; // Knopf nicht sperren, der zweite Klick soll ankommen
 };
+/* Ein Stand wurde auf frei gestellt: Notizen auf Wunsch gleich mit löschen. */
+async function dropNotes(l) {
+  const name = n => S.cal.stands.find(s => s.id === n.stand_id)?.name, many = l.length > 1;
+  if (!await ask(many ? 'Notizen auch löschen?' : 'Notiz auch löschen?', l.map(n => `${name(n)}, ${short(n.date)}:\n${n.note}`).join('\n\n'), many ? 'Notizen löschen' : 'Notiz löschen', '', many ? 'Notizen behalten' : 'Notiz behalten')) return;
+  let kept = false;
+  for (const n of l) kept = (await api('PUT', 'note', { date: n.date, stands: [n.stand_id], note: '', old: n.note })).merged || kept;
+  toast(kept ? 'Eine Notiz wurde gerade geändert und deshalb behalten.' : many ? 'Notizen gelöscht' : 'Notiz gelöscht');
+}
 const CHG = {
   away: e => api('PUT', 'absence', { date: S.day, on: e.checked, user: +e.dataset.id }),
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   seats: e => api('PUT', 'day', { date: S.day, status: 'partial', persons: Number(e.value || 0), stands: [+e.dataset.id] }),
   allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
 };
-document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => { try { await saving; await CHG[k](e.target); toast(k === 'away' ? 'Gespeichert' : 'Status gespeichert'); } finally { await V.kalender(); } }, null, []); });
+document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => {
+  let again = false;
+  try {
+    await saving; const r = await CHG[k](e.target); toast(k === 'away' ? 'Gespeichert' : 'Status gespeichert');
+    if (r?.notes?.length) { again = true; await dropNotes(r.notes); }
+  } finally { await V.kalender(); if (again) openDay(); }
+}, null, []); });
 
 function eventForm(e) {
   const many = !e && S.multi.size > 0, day = many ? marked()[0] : S.day;
@@ -750,7 +767,7 @@ V.konto = async () => {
   const seq = S.seq; S.me = (await api('GET', 'me')).me; if (seq !== S.seq) return;
   page(h`<div class="set"><section class="col"><h3>Zwei-Faktor-Anmeldung (2FA)</h3>${S.me.totp ? h`<p><b class="ok">Aktiv.</b> Du hast noch ${S.me.recovery_left} Wiederherstellungscodes.</p>` : h`<p>Beim Anmelden wird zusätzlich ein Code aus einer Authenticator-App auf deinem Handy abgefragt.</p>`}
   <form class="col" data-form="${S.me.totp ? 'totpOff' : 'totpOn'}"><label>Passwort zur Bestätigung${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><div><button class="b ${S.me.totp ? 'o' : 'p'}">${S.me.totp ? '2FA ausschalten' : '2FA einrichten'}</button></div></form></section>
-  <section class="col">${passwordForm('Passwort ändern')}</section></div><div class="mb"><button class="b o" data-do="logout">Abmelden</button></div>`);
+  <section class="col">${passwordForm('Passwort ändern')}</section></div>`);
 };
 F.totpOn = async f => { const r = await api('POST', 'me/totp/start', formData(f)); open(h`<form class="col" data-form="totpConfirm"><h2>2FA einrichten</h2><p>Scanne den QR-Code mit deiner Authenticator-App und gib den angezeigten Code ein.</p><img class="qr" alt="QR-Code für die Authenticator-App" src="${r.qr}"><p>Oder von Hand eintragen:</p><code>${r.secret}</code><label>Code<input id="code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label><p class="err" role="alert"></p><button class="b p">Aktivieren</button></form>`); };
 F.totpConfirm = async f => { const r = await api('POST', 'me/totp/confirm', formData(f)); await V.konto(); open(h`<div class="col"><h2>2FA ist aktiv</h2><p>Bewahre diese Wiederherstellungscodes sicher auf. Jeder ersetzt einmal den Code, falls dein Handy fehlt.</p><code class="pre">${r.codes.join('\n')}</code><p class="mut">Sie werden nur jetzt angezeigt.</p><button class="b p" data-do="close">Ich habe sie gespeichert</button></div>`); };

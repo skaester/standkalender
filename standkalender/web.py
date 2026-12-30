@@ -826,7 +826,18 @@ def set_day():
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
                 db.run("INSERT INTO day_status(stand_id, date, status, persons) VALUES(?,?,?,?)", sid, day, status, count)
-    return ok()
+    return ok(notes=free_notes(ids, days) if status in (None, "free") else [])
+
+
+def free_notes(ids, days):
+    """Notizen an Tagen, die jetzt frei sind. Die Oberfläche bietet an, sie zu löschen."""
+    marks = ",".join("?" * len(ids))
+    rows = db.all(f"SELECT stand_id, date, note FROM day_notes WHERE stand_id IN ({marks}) AND date>=? AND date<=? ORDER BY date, stand_id",
+                  *ids, days[0].isoformat(), days[-1].isoformat())
+    if not rows:
+        return []
+    info, want = events.days(ids, days[0], (days[-1] - days[0]).days + 1), {x.isoformat() for x in days}
+    return [r for r in rows if r["date"] in want and info[r["stand_id"]][r["date"]]["status"] == "free"]
 
 
 def booked(ids, day):
