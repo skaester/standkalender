@@ -585,7 +585,7 @@ def test_public_all_stands():
     d = str(day)
     get = lambda: C().api("GET", f"public/month?stand=all&month={d[:7]}")
     put = lambda sid, s: a.api("PUT", "day", {"date": d, "stands": [sid], "status": s})
-    for one, two, want, mixed in (("free", "free", "free", 0), ("full", "free", "free", 1), ("full", "partial", "partial", 1),
+    for one, two, want, mixed in (("free", "free", "free", 0), ("full", "free", "partial", 1), ("full", "partial", "partial", 1),
                                   ("full", "full", "full", 0), ("closed", "free", "free", 0), ("closed", "full", "full", 0),
                                   ("closed", "closed", "closed", 0), ("free", "partial", "partial", 0)):
         put(1, one)
@@ -635,3 +635,17 @@ def test_backup_schedule(monkeypatch):
     assert not run(2027, 3, 30, 9) and run(2027, 3, 31, 7) and run(2027, 4, 1, 7) and not run(2027, 4, 1, 23)
     for bad in ({"every": "x"}, {"weekday": 7}, {"day": 0}):
         save(code=400, **bad)
+
+
+def test_logo():
+    a, png = user(), b"\x89PNG\r\n\x1a\n" + b"x" * 50
+    send = lambda c, blob, mode="light": c.open(f"/api/admin/logo/{mode}", method="PUT", data=blob, headers={"X-Standkalender": "1"}).status_code
+    logos = lambda: C().api("GET", "public/config")["logos"]
+    assert logos() == {} and C().get("/logo/light").status_code == 404
+    assert send(C(), png) == 401
+    assert send(a, b"<svg onload=alert(1)>") == 400 and send(a, png + b"x" * 2_000_000) == 413 and send(a, png, "x") == 404
+    assert send(a, png) == 200 and send(a, png + b"2", "dark") == 200
+    r = C().get(f"/logo/light?v={logos()['light']}")
+    assert (r.data, r.mimetype) == (png, "image/png") and "immutable" in r.headers["Cache-Control"]
+    a.api("DELETE", "admin/logo/light")
+    assert list(logos()) == ["dark"] and C().get("/logo/light").status_code == 404

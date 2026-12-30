@@ -16,6 +16,7 @@ const PATHS = {
   sync: 'M20 11A8 8 0 0 0 6 6L4 8M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
   light: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5',
   dark: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z', system: 'M3 5h18v12H3zM8 21h8', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7',
+  panel: 'M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM15.5 9v6',
   edit: 'M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M18 3.5a2 2 0 0 1 2.7 2.7L12 15l-4 1 1-4z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
   eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
@@ -228,7 +229,22 @@ function paint(el, c) {
 }
 
 /* ---------- Öffentlicher Bereich ---------- */
-const head = (right = '') => h`<header class="top"><h1><a href="/">${S.cfg.org}</a></h1><div class="row">${themes()}${right}</div></header>`;
+/* Logo je Design. Fehlt eines, gilt das andere für beide. */
+const logoUrl = m => { const l = S.cfg.logos, k = l[m] ? m : m === 'dark' ? 'light' : 'dark'; return l[k] ? `/logo/${k}?v=${l[k]}` : ''; };
+const logo = m => logoUrl(m) && h`<img class="logo" src="${logoUrl(m)}" alt="">`;
+const bothLogos = () => { const l = logoUrl('light'), d = logoUrl('dark'); return l === d ? logo('light') : h`<span class="ll">${logo('light')}</span><span class="ld">${logo('dark')}</span>`; };
+/* Symbol im Browser-Tab: quadratisch, damit breite Logos nicht verzerrt werden. */
+function tabIcon() {
+  const link = $('link[rel=icon]'), url = logoUrl('light');
+  if (!url) { link.href = '/static/icon.svg'; return; }
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'), f = 64 / Math.max(img.width, img.height), w = img.width * f, y = img.height * f; c.width = c.height = 64;
+    c.getContext('2d').drawImage(img, (64 - w) / 2, (64 - y) / 2, w, y); link.href = c.toDataURL();
+  };
+  img.src = url;
+}
+const head = (right = '') => h`<header class="top"><h1><a class="name" href="/">${bothLogos()}<span>${S.cfg.org}</span></a></h1><div class="row">${themes()}${right}</div></header>`;
 const foot = () => h`<footer class="foot"><button data-do="legal" data-k="privacy">Datenschutz</button>${S.cfg.imprint && h`<button data-do="legal" data-k="imprint">Impressum</button>`}</footer>`;
 A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' : 'Impressum'}</h2><div class="pre">${S.cfg[d.k]}</div><button class="b p" data-do="close">Schließen</button></div>`, true);
 
@@ -263,7 +279,7 @@ const hm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStar
 function requestForm() {
   const x = S.cfg.hours[wday(S.day)], st = S.cfg.stands.find(s => s.id === S.stand), can = S.cfg.stands.filter(s => S.bookable[S.day][s.id]);
   return h`<form class="col" id="req" data-form="request"><div><h2>Termin anfragen</h2><p class="mut">${full(S.day)}<br>${st && `${st.name} · `}${NAMES[S.data[S.day]]}</p><p class="when">Schießzeit: <b>${x.from} bis ${x.to} Uhr</b></p></div>
-  ${S.data[S.day] === 'partial' && h`<p class="note">An diesem Tag gibt es schon Termine oder Anmeldungen. Wir prüfen, ob noch Platz ist.</p>`}
+  ${Object.values(S.bookable[S.day]).includes('partial') && h`<p class="note">An diesem Tag gibt es schon Termine oder Anmeldungen. Wir prüfen, ob noch Platz ist.</p>`}
   ${!st && h`<label>Stand<select name="stand" required>${can.length > 1 && h`<option value="">Bitte wählen</option>`}${can.map(s => h`<option value="${s.id}">${s.name} (${NAMES[S.bookable[S.day][s.id]]})</option>`)}</select></label>`}
   <label>Anzahl der Personen<input name="persons" type="number" inputmode="numeric" min="1" max="99" step="1" required></label>
   <label>Name<input name="name" required maxlength="100" autocomplete="name"></label><label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
@@ -330,7 +346,7 @@ async function route() {
 addEventListener('hashchange', () => { if (S.me && !S.me.must_change) guarded(route, null, []); });
 function page(content, right = '') {
   const n = S.open;
-  root.innerHTML = h`<div class="app"><div class="side"><h1>${S.cfg.org}</h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b><br><button class="lnk" style="color:inherit" data-do="logout">Abmelden</button></div></div></div>
+  root.innerHTML = h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b><br><button class="lnk" style="color:inherit" data-do="logout">Abmelden</button></div></div></div>
   <main class="main col" style="gap:26px"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${content}</main></div>`;
   const on = $('.side a.on'); if (on) $('.side nav').scrollLeft = on.offsetLeft - 60;
 }
@@ -348,16 +364,24 @@ V.kalender = async () => {
 const picked = () => S.cal.stands.filter(s => S.stand === 'all' || s.id === S.stand);
 function sum(day) {
   const l = picked().map(s => S.cal.days[s.id][day]), on = l.filter(x => x.status !== 'closed');
-  const left = on.filter(x => x.status !== 'full');
+  const open = on.filter(x => x.status !== 'full').length;
   const off = l.filter(x => x.status === 'closed'), mine = new Set(picked().map(s => s.id));
   const tot = (list, k) => list.reduce((n, x) => n + x[k], 0), capped = on.filter(x => x.cap);
   return {
-    status: !on.length ? 'closed' : !left.length ? 'full' : left.every(x => x.status === 'free') ? 'free' : 'partial', mixed: left.length > 0 && left.length < on.length,
+    status: !on.length ? 'closed' : !open ? 'full' : on.every(x => x.status === 'free') ? 'free' : 'partial', mixed: open > 0 && open < on.length,
     used: tot(capped, 'used'), cap: tot(capped, 'cap'), loose: tot(on.filter(x => !x.cap), 'used'), groups: tot(on, 'groups'), // loose: Stände ohne vorgegebene Plätze
     late: tot(off, 'events'), latePeople: tot(off, 'persons'), lateGroups: tot(off, 'groups'), vac: off.find(x => x.closure)?.closure,
     reqs: S.cal.requests.filter(r => mine.has(r.stand_id) && r.start.slice(0, 10) === day).length,
   };
 }
+/* Rechte Spalte: gilt je Gerät, auf dem Handy bleibt der Tag immer unter dem Kalender. */
+let folded = false;
+try { folded = localStorage.getItem('spalte') === 'aus'; } catch { /* Speicher gesperrt */ }
+A.fold = () => {
+  folded = !folded;
+  try { localStorage.setItem('spalte', folded ? 'aus' : 'an'); } catch { /* gilt dann nur bis zum Neuladen */ }
+  drawCalendar(); $('.fold').focus();
+};
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
@@ -366,7 +390,8 @@ function drawCalendar() {
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`].filter(Boolean).join(', ');
     return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
-  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Tag lange antippen, um ihn zu öffnen.</p></div><div class="col" id="day">${dayPanel()}</div></div>`,
+  const tip = folded ? 'Tagesspalte einblenden' : 'Tagesspalte ausblenden';
+  page(h`<div class="row sp" style="align-items:start"><div>${tabs(S.cal.stands, true)}</div><button class="ic fold" data-do="fold" aria-expanded="${String(!folded)}" aria-controls="day" aria-label="${tip}" title="${tip}">${icon('panel')}</button></div><div class="split ${folded && 'solo'}"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Tag lange antippen, um ihn zu öffnen.</p></div><div class="col" id="day">${dayPanel()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
@@ -599,6 +624,8 @@ V.system = async () => {
   <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic red" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen" title="Löschen">${icon('trash')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
   <section class="col"><div><h3>Farben im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an.</p></div><form class="col" data-form="colors"><div class="clr"><span></span><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`<span>${CNAMES[k]}</span>${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
   <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}${[8, 9, 10, 11].map(n => h`<div class="d closed"><u class="vac ${n === 8 && 's'} ${n === 11 && 'e'}"></u><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
+  <section class="col"><div><h3>Logo</h3><p class="mut">Es steht vor dem Namen und als Symbol im Browser-Tab. Am besten eignet sich ein PNG mit durchsichtigem Hintergrund, JPG und WebP gehen auch.</p></div>
+  ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
   <form class="col" data-form="mail"><label>Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
@@ -631,6 +658,21 @@ async function watch() {
 A.check = async () => { await api('POST', 'admin/update/check'); $('#upd').innerHTML = updateBox({ ...S.sys.update, pending: true, message: 'Es wird nach Updates gesucht …' }); watch(); };
 A.update = async () => { if (!await ask('Jetzt aktualisieren?', 'Der Kalender ist dabei kurz nicht erreichbar. Vorher wird ein Backup erstellt. Startet die neue Version nicht, wird die bisherige wiederhergestellt.', 'Aktualisieren')) return; await api('POST', 'admin/update/update'); $('#upd').innerHTML = updateBox({ ...S.sys.update, pending: true, message: '' }); watch(); };
 F.backup = async f => { const d = formData(f); await api('PUT', 'admin/backup', { ...d, keep: +d.keep, weekday: +d.weekday, day: +d.day }); toast('Gespeichert'); await V.system(); };
+const newLogo = async t => { S.cfg = await api('GET', 'public/config'); tabIcon(); toast(t); await V.system(); };
+/* Verkleinert das Bild vor dem Hochladen. Das spart Ladezeit und entfernt Zusatzangaben wie den Aufnahmeort. */
+async function shrink(file) {
+  let img; try { img = await createImageBitmap(file); } catch { throw new ApiError({ error: 'Das Bild lässt sich nicht öffnen. Bitte PNG, JPG oder WebP auswählen.' }, 400); }
+  const c = document.createElement('canvas'), f = Math.min(1, 640 / img.width, 320 / img.height);
+  c.width = Math.max(1, Math.round(img.width * f)); c.height = Math.max(1, Math.round(img.height * f));
+  const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/png'));
+}
+A.logoUp = d => {
+  const i = $('#logoFile'); i.value = '';
+  i.onchange = () => i.files[0] && guarded(async () => { await api('PUT', 'admin/logo/' + d.m, await shrink(i.files[0])); await newLogo('Logo gespeichert'); }, null, []);
+  i.click();
+};
+A.rmLogo = async d => { if (await ask('Logo löschen?', d.m === 'dark' ? 'Das Logo für das dunkle Design wird entfernt.' : 'Das Logo wird entfernt.', 'Löschen')) { await api('DELETE', 'admin/logo/' + d.m); await newLogo('Logo gelöscht'); } };
 A.mkBackup = async () => { await api('POST', 'admin/backups'); toast('Backup erstellt'); await V.system(); };
 A.rmBackup = async d => { if (await ask('Backup löschen?', d.n, 'Löschen')) { await api('DELETE', 'admin/backups/' + d.n); await V.system(); } };
 const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${n}"><h2>Backup einspielen</h2><p>Alle aktuellen Daten werden durch das Backup ersetzt. Der jetzige Stand wird vorher gesichert. Danach müssen sich alle neu anmelden.</p>${!n && h`<label>Backup-Datei<input type="file" name="file" accept=".skb" required></label>`}<label>Backup-Passwort (nur nötig, wenn es geändert wurde oder das Backup von einem anderen Server stammt)${pw(`type="password" name="password" autocomplete="off"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Einspielen</button><button type="button" class="b o" data-do="close">Abbrechen</button></div></form>`);
@@ -643,7 +685,7 @@ F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy'
 /* ---------- Start ---------- */
 (async () => {
   try { S.cfg = await api('GET', 'public/config'); } catch (e) { root.textContent = e.message; return; }
-  document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); S.month = S.cfg.today.slice(0, 7);
+  document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); tabIcon(); S.month = S.cfg.today.slice(0, 7);
   if (location.pathname === '/anfrage') await decision();
   else if (location.pathname === '/intern') {
     let me; try { me = (await api('GET', 'me')).me; } catch { login(); return; }

@@ -1,4 +1,5 @@
 """Web-API und Auslieferung der Oberfläche."""
+import base64
 import datetime as dt
 import functools
 import hashlib
@@ -254,6 +255,8 @@ def headers(r):
         "Permissions-Policy": "camera=(), microphone=(), geolocation=()"})
     if request.path.startswith("/api/"):
         r.headers["Cache-Control"] = "no-store"
+    elif request.path.startswith("/logo/") and request.args.get("v") and r.status_code == 200:
+        r.headers["Cache-Control"] = "public, max-age=31536000, immutable"  # ein neues Logo hat eine neue Adresse
     elif not request.path.startswith("/static/fonts/"):
         r.headers["Cache-Control"] = "no-cache"
     return r
@@ -291,6 +294,14 @@ def index():
     return app.send_static_file("index.html")
 
 
+@app.get("/logo/<mode>")
+def logo(mode):
+    if mode not in db.get("logos"):
+        raise Err("Nicht gefunden.", 404)
+    x = db.get("logo_" + mode)
+    return app.response_class(base64.b64decode(x["data"]), mimetype=x["type"])
+
+
 @app.get("/healthz")
 def health():
     db.one("SELECT 1")
@@ -312,7 +323,7 @@ def stands_public():
 def public_config():
     today = events.now().date()
     return ok(org=db.get("org"), stands=stands_public(), hours=db.get("hours"), today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"),
+              first=first_day().isoformat(), colors=db.get("colors"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -381,10 +392,9 @@ def public_month():
 
 
 def merged(each):
-    """Status mehrerer Stände an einem Tag. Geschlossene zählen nicht, ausgebuchte nur, wenn es alle sind."""
+    """Status mehrerer Stände an einem Tag. Geschlossene zählen nicht. Ist nur ein Teil ausgebucht, ist der Tag teilweise belegt."""
     on = {v for v in each if v != "closed"}
-    left = on - {"full"}
-    return "closed" if not on else "full" if not left else "free" if left == {"free"} else "partial"
+    return "closed" if not on else on.pop() if len(on) == 1 else "partial"
 
 
 @app.post("/api/public/requests")
@@ -1136,6 +1146,31 @@ def save_privacy():
         for k, v in vals.items():
             db.put(k, v)
     jobs.wake.set()
+    return ok()
+
+
+def image_type(b):
+    return ("image/png" if b.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg" if b.startswith(b"\xff\xd8\xff")
+            else "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else "")
+
+
+@app.route("/api/admin/logo/<any(light, dark):mode>", methods=["PUT", "DELETE"])
+@need("admin")
+def save_logo(mode):
+    logos = db.get("logos")
+    if request.method == "DELETE":
+        logos.pop(mode, None)
+        data = None
+    else:
+        request.max_content_length = 2_000_000
+        blob = request.get_data()
+        if not (kind := image_type(blob)):
+            raise Err("Bitte ein Bild als PNG, JPG oder WebP auswählen.")
+        logos[mode] = hashlib.sha256(blob).hexdigest()[:16]
+        data = {"type": kind, "data": base64.b64encode(blob).decode()}
+    with db.tx():
+        db.put("logos", logos)
+        db.put("logo_" + mode, data)
     return ok()
 
 

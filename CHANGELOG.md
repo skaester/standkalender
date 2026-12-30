@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.5.0
+- Eigenes Logo vor dem Namen und im Browser-Tab, auf Wunsch ein zweites für das dunkle Design
+- Rechte Spalte im internen Kalender lässt sich ausblenden
+- „Alle Stände“: Ist nur ein Teil der Stände ausgebucht, steht der Tag auf „Teilweise belegt“
+
 ## 1.4.1
 - Auf Handy und Tablet wählt ein kurzer Tipp den Tag nur aus, ein langer Tipp öffnet das Tagesfenster
 

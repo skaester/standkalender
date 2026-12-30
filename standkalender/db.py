@@ -43,6 +43,7 @@ DEFAULTS = {
     "max_days": 365,
     "retention_days": 30,
     "retention_rejected_days": 7,
+    "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
     "backup_every": "daily",  # daily, weekly oder monthly
     "backup_weekday": 0,
     "backup_day": 1,
