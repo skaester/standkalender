@@ -2,8 +2,8 @@
 
 Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Läuft auf Proxmox VE in einem eigenen LXC-Container mit Docker.
 
-- **Öffentlicher Bereich** zeigt je Stand nur „Frei“, „Teilweise belegt“, „Ausgebucht“ oder „Geschlossen“. Freie und teilweise belegte Tage können angefragt werden.
-- **Interner Bereich** (`/intern`): Termine und Serien, Auslastung, Anfragen, Tagesstatus, Benutzer
+- **Öffentlicher Bereich** zeigt je Stand nur „Frei“, „Teilweise belegt“, „Ausgebucht“ oder „Geschlossen“. Freie und teilweise belegte Tage können angefragt werden. Unter *System* abschaltbar, dann erscheint nur die Anmeldung.
+- **Interner Bereich** (`/intern`): Termine und Serien, Auslastung, Anfragen, Tagesstatus, Abwesenheiten („Keine Zeit“), Benutzer
 - Beliebig viele Stände mit eigener Platzzahl, buchbare Wochentage je Stand, Schießzeiten, Schließzeiten (Urlaub) und Kalenderfarben einstellbar
 - Eine Anfrage gilt für die ganze Schießzeit des Tages, mehrere Gruppen am selben Tag sind möglich
 - 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche

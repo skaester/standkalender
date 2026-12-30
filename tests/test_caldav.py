@@ -40,7 +40,7 @@ def test_two_way(client):
                    f"DTSTART:20270715T100000Z\r\nDTEND:20270715T110000Z\r\nSUMMARY:Sommer\r\nBEGIN:VALARM\r\n"
                    f"ACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
     r = db.one("SELECT * FROM events WHERE uid='u1'")
-    assert r["start"] == "2027-07-15T12:00"
+    assert r["start"] == "2027-07-15T12:00" and r["by_user"] == 1
     # Web ändert, Erinnerung bleibt
     a.api("PUT", f"events/{r['id']}", {"stand": 1, "title": "Neu", "start": "2027-07-15T13:00", "end": "2027-07-15T14:00"})
     data = [x.data for x in cal.events() if "UID:u1" in x.data][0]

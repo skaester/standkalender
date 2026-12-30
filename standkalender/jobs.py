@@ -61,10 +61,12 @@ def cleanup():
     old = cut("retention_days")
     db.run("DELETE FROM requests WHERE end<? OR (status IN ('rejected','cancelled') AND decided<?)", old, cut("retention_rejected_days"))
     db.run("DELETE FROM day_status WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
+    db.run("DELETE FROM absences WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     for e in db.all("SELECT * FROM events WHERE external=1 AND recurring=0 AND end<?", old):
         text = events.build("Externe Buchung", "", dt.datetime.fromisoformat(e["start"]),
                             dt.datetime.fromisoformat(e["end"]))
         events.save(e["stand_id"], e["href"], text, external=2)
+        db.run("UPDATE events SET by_name='' WHERE id=?", e["id"])
 
 
 def backup_on(day):

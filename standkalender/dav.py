@@ -42,7 +42,8 @@ class Collection(BaseCollection):
         if not self.stand:
             raise ValueError("Hier können keine Termine liegen.")
         old = next((i for _, i in self.get_multi([href])), None)
-        events.save(self.stand["id"], href, item.serialize())
+        u = db.one("SELECT id FROM users WHERE email=?", self._path.split("/")[0])
+        events.save(self.stand["id"], href, item.serialize(), by=u and u["id"])
         return next(i for _, i in self.get_multi([href])), old
 
     def delete(self, href=None):
@@ -93,11 +94,11 @@ class Storage(BaseStorage):
 
     def move(self, item, to_collection, to_href):
         with db.tx():
-            row = db.one("SELECT external, signup, persons FROM events WHERE stand_id=? AND href=?", item.collection.stand["id"], item.href)
+            row = db.one("SELECT external, signup, persons, by_user, by_name FROM events WHERE stand_id=? AND href=?", item.collection.stand["id"], item.href)
             item.collection.delete(item.href)
             to_collection.upload(to_href, item)
-            db.run("UPDATE events SET external=?, signup=?, persons=? WHERE stand_id=? AND href=?", row["external"],
-                   row["signup"], row["persons"], to_collection.stand["id"], to_href)
+            db.run("UPDATE events SET external=?, signup=?, persons=?, by_user=?, by_name=? WHERE stand_id=? AND href=?", row["external"],
+                   row["signup"], row["persons"], row["by_user"], row["by_name"], to_collection.stand["id"], to_href)
 
     def create_collection(self, href, items=None, props=None):
         # Den Benutzerbereich legt Radicale beim Anmelden "an"; er besteht hier immer schon.

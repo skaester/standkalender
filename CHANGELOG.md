@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.8.0
+- „Keine Zeit“: Benutzer tragen sich für einzelne Tage oder Zeiträume aus, im Kalender steht dann der durchgestrichene Vorname
+- Jeder Benutzer hat eine Farbe. Termine zeigen, wer sie eingetragen oder bestätigt hat.
+- Gästebuchung unter „System“ abschaltbar. Dann erscheint statt des öffentlichen Kalenders nur die Anmeldung.
+- Rechte Spalte nur noch zur Ansicht, bearbeitet wird im Tagesfenster. Der Schalter zum Ausblenden entfällt.
+
 ## 1.7.0
 - Eingangsbestätigung per E-Mail an die anfragende Person
 - Abgelehnte Anfragen lassen sich intern doch noch bestätigen

@@ -16,7 +16,6 @@ const PATHS = {
   sync: 'M20 11A8 8 0 0 0 6 6L4 8M4 4v4h4M4 13a8 8 0 0 0 14 5l2-2M20 20v-4h-4', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
   light: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5',
   dark: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z', system: 'M3 5h18v12H3zM8 21h8', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7',
-  panel: 'M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM15.5 9v6',
   edit: 'M12 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M18 3.5a2 2 0 0 1 2.7 2.7L12 15l-4 1 1-4z', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
   eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
@@ -318,7 +317,7 @@ A.settle = async d => {
 };
 
 /* ---------- Absagen über den Link aus der Bestätigung ---------- */
-const guestBox = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/">Zum öffentlichen Kalender</a></div></main>`; };
+const guestBox = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p>${S.cfg.guests && h`<a href="/">Zum öffentlichen Kalender</a>`}</div></main>`; };
 const cancelled = h`<h2>Termin abgesagt</h2><p role="status">Danke, dass du Bescheid gibst. Der Termin ist abgesagt.</p>`;
 async function guestCancel() {
   S.token = location.hash.slice(1);
@@ -333,7 +332,7 @@ A.guestCancel = async () => {
 
 /* ---------- Anmeldung ---------- */
 function login() {
-  root.innerHTML = h`${head()}<main class="login"><form class="col" data-form="login"><h2>Anmelden</h2><label>E-Mail<input name="email" type="email" required autocomplete="username" autofocus></label><label>Passwort${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><button class="b p">Anmelden</button><a href="/">Zum öffentlichen Kalender</a></form></main>`;
+  root.innerHTML = h`${head()}<main class="login"><form class="col" data-form="login"><h2>Anmelden</h2><label>E-Mail<input name="email" type="email" required autocomplete="username" autofocus></label><label>Passwort${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><button class="b p">Anmelden</button>${S.cfg.guests && h`<a href="/">Zum öffentlichen Kalender</a>`}</form></main>${!S.cfg.guests && foot()}`;
 }
 F.login = async f => {
   const d = await api('POST', 'login', formData(f));
@@ -391,49 +390,83 @@ function sum(day) {
     reqs: S.cal.requests.filter(r => mine.has(r.stand_id) && r.start.slice(0, 10) === day).length,
   };
 }
-/* Rechte Spalte: gilt je Gerät, auf dem Handy bleibt der Tag immer unter dem Kalender. */
-let folded = false;
-try { folded = localStorage.getItem('spalte') === 'aus'; } catch { /* Speicher gesperrt */ }
-A.fold = () => {
-  folded = !folded;
-  try { localStorage.setItem('spalte', folded ? 'aus' : 'an'); } catch { /* gilt dann nur bis zum Neuladen */ }
-  drawCalendar(); $('.fold').focus();
-};
+/* Benutzer erscheinen mit Vornamen, bei gleichen Vornamen mit Anfangsbuchstaben des Nachnamens. */
+const byId = id => S.cal.users.find(u => u.id === id);
+function first(u) {
+  const part = n => n.trim().split(/\s+/), [f, ...rest] = part(u.name);
+  if (f.endsWith('.')) return u.name; // „S. Meier“ hat keinen Vornamen
+  return rest.length && S.cal.users.some(o => o.id !== u.id && part(o.name)[0].toLowerCase() === f.toLowerCase()) ? `${f} ${rest.at(-1)[0]}.` : f;
+}
+const awayOn = d => (S.cal.away[d] || []).map(byId).filter(Boolean);
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
     const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today'].filter(Boolean).join(' ');
-    const late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
-    const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`].filter(Boolean).join(', ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
+    const off = awayOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
+    const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`].filter(Boolean).join(', ');
+    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
-  const tip = folded ? 'Tagesspalte einblenden' : 'Tagesspalte ausblenden';
-  page(h`<div class="row sp" style="align-items:start"><div>${tabs(S.cal.stands, true)}</div><button class="ic fold" data-do="fold" aria-expanded="${String(!folded)}" aria-controls="day" aria-label="${tip}" title="${tip}">${icon('panel')}</button></div><div class="split ${folded && 'solo'}"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Tag lange antippen, um ihn zu öffnen.</p></div><div class="col" id="day">${dayPanel()}</div></div>`,
+  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
 /* Fenster mit allem zu einem Tag. Nach Änderungen kehrt die Ansicht dorthin zurück (S.back). */
 function openDay() {
   const at = dlg.scrollTop;
-  open(h`<div class="col dayw">${dayPanel(true)}<button class="b p" data-do="close">Schließen</button></div>`);
+  open(h`<div class="col dayw">${dayPanel()}<button class="b p" data-do="close">Schließen</button></div>`);
   dlg.scrollTop = at;
 }
 const leave = () => { S.back = dlg.open && !!$('.dayw', dlg); };
 async function done() { await V[S.view](); if (S.back && S.view === 'kalender') openDay(); S.back = false; }
 A.back = () => { if (S.back) { S.back = false; openDay(); } else dlg.close(); };
-function dayPanel(win) {
-  const d = S.day, next = add(d, 1), many = picked().length > 1;
+function eventsOn(id, d) {
+  const next = add(d, 1), all = S.cal.events.filter(e => e.stand_id === id && e.start < next && (e.end > d + 'T00:00' || e.start >= d));
+  return { evs: all.filter(e => !e.signup), ups: all.filter(e => e.signup) };
+}
+const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
+/* Terminzeile, im Fenster zum Antippen. Strich und Name zeigen, wer eingetragen oder bestätigt hat. */
+function eventRow(e, edit) {
+  const d = S.day, next = add(d, 1), u = byId(e.by_user), sub = [e.signup && 'Anmeldung', e.persons > 0 && people(e.persons), e.recurring && 'Serie', e.note !== people(e.persons) && e.note].filter(Boolean).join(' · ');
+  const c = h`<span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i ${u && raw(`style="background:${esc(u.color)}"`)}></i><span><b>${e.title}</b>${sub && h`<br><small class="mut">${sub}</small>`}${u ? h`<br>${tag(u)}` : e.by_name && h`<br><small>${e.by_name}</small>`}</span>`;
+  return edit ? h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}">${c}</button>` : h`<div class="ev">${c}</div>`;
+}
+const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => eventRow(e, edit)) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => eventRow(e, edit))}</div>`}`;
+/* Informationen zum gewählten Tag, nur zur Ansicht. */
+function dayInfo() {
+  const d = S.day, t = S.cal.hours[wday(d)], off = awayOn(d);
+  return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p>Keine Zeit: ${off.map((u, i) => h`${i > 0 && ', '}<s class="nm" style="--u:${u.color}">${u.name}</s>`)}</p>`}</div>${picked().map(s => {
+    const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), asks = S.cal.requests.filter(r => r.stand_id === s.id && r.start.slice(0, 10) === d);
+    const why = x.status !== 'closed' ? '' : x.manual ? 'Von Hand auf „Geschlossen“ gestellt' : x.closure || (t.open ? 'Der Stand ist an diesem Wochentag nicht buchbar' : 'Kein buchbarer Wochentag');
+    const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' ? `, davon ${x.real} angemeldet` : x.extra > 0 ? `, davon ${x.extra} von Hand eingetragen` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.manual && x.status !== 'closed' && 'Status von Hand gesetzt'].filter(Boolean);
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${NAMES[x.status]}</span></div><p class="mut pre">${lines.join('\n')}</p>
+    ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
+  })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`;
+}
+function dayPanel() {
+  const d = S.day, many = picked().length > 1;
   return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>
-  ${win && S.cal.requests.filter(r => r.start.slice(0, 10) === d && picked().some(s => s.id === r.stand_id)).map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
+  ${S.cal.requests.filter(r => r.start.slice(0, 10) === d && picked().some(s => s.id === r.stand_id)).map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${many && h`<label>Status für alle Stände<select data-chg="allStatus"><option value="-">Bitte wählen</option><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label>`}
   ${picked().map(s => {
-    const x = S.cal.days[s.id][d], all = S.cal.events.filter(e => e.stand_id === s.id && e.start < next && (e.end > d + 'T00:00' || e.start >= d)), evs = all.filter(e => !e.signup), ups = all.filter(e => e.signup);
+    const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d);
     return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${x.manual === 'full' && `, davon ${x.real} angemeldet`}</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
     ${x.manual === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${x.extra || ''}" placeholder="freiwillig"></label>${x.status === 'full' && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
-    <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring || e.persons) && h`<br><small class="mut">${[e.persons > 0 && people(e.persons), e.recurring && 'Serie', e.note !== people(e.persons) && e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>
-    ${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => h`<button class="ev up" data-do="event" data-i="${S.cal.events.indexOf(e)}"><b>${e.title}</b><span>${e.persons > 0 && people(e.persons)}</span></button>`)}</div>`}</section>`;
-  })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`;
+    ${dayEvents(x, evs, ups, true)}</section>`;
+  })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>${awayBox(d)}`;
 }
+/* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
+function awayBox(d) {
+  const all = [byId(S.me.id), ...S.me.role === 'admin' ? S.cal.users.filter(u => u.id !== S.me.id) : []].filter(Boolean), off = S.cal.away[d] || [];
+  return h`<section class="stand"><h3>Keine Zeit</h3>${all.map(u => h`<label class="chk"><input type="checkbox" data-chg="away" data-id="${u.id}" ${raw(off.includes(u.id) ? 'checked' : '')}><span>${u.id === S.me.id ? 'Ich habe an diesem Tag keine Zeit' : tag(u)}</span></label>`)}
+  ${S.me.role !== 'admin' && off.some(i => i !== S.me.id) && h`<p class="mut">Außerdem keine Zeit: ${awayOn(d).filter(u => u.id !== S.me.id).map(u => u.name).join(', ')}</p>`}
+  <details><summary>Mehrere Tage am Stück</summary><form class="col" data-form="away">${all.length > 1 && h`<label>Benutzer<select name="user">${all.map(u => h`<option value="${u.id}">${u.name}</option>`)}</select></label>`}<label>Ab ${de(d)} bis einschließlich${dateIn('until', add(d, 7), 'Bis einschließlich')}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p s">Keine Zeit eintragen</button><button class="b o s" value="off">Austragen</button></div></form></details></section>`;
+}
+F.away = async (f, by) => {
+  const d = formData(f), on = by?.value !== 'off';
+  if (!isoDate(d.until)) throw new ApiError({ error: 'Bitte ein gültiges Datum eingeben, z. B. 24.12.2027.' }, 400);
+  await api('PUT', 'absence', { date: S.day, until: isoDate(d.until), on, user: +(d.user || S.me.id) });
+  await V.kalender(); toast(on ? 'Eingetragen' : 'Ausgetragen');
+};
 /* Klick und kurzer Tipp wählen den Tag aus. Das Tagesfenster öffnen Doppelklick, langer Tipp und Enter.
    Eigene Zeitmessung, weil das Feld nach dem ersten Klick neu gezeichnet wird. */
 let pointer = '', last = { t: 0 }, press = null, pressed = false;
@@ -466,11 +499,12 @@ A.day = async d => {
   if (jump && mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); } else await load; // Knopf nicht sperren, der zweite Klick soll ankommen
 };
 const CHG = {
+  away: e => api('PUT', 'absence', { date: S.day, on: e.checked, user: +e.dataset.id }),
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   seats: e => api('PUT', 'day', { date: S.day, status: 'partial', persons: Number(e.value || 0), stands: [+e.dataset.id] }),
   allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
 };
-document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => { try { await CHG[k](e.target); toast('Status gespeichert'); } finally { await V.kalender(); } }, null, []); });
+document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => { try { await CHG[k](e.target); toast(k === 'away' ? 'Gespeichert' : 'Status gespeichert'); } finally { await V.kalender(); } }, null, []); });
 
 function eventForm(e) {
   const x = S.cal.hours[wday(S.day)], st = e?.stand_id ?? (S.stand === 'all' ? S.cal.stands[0].id : S.stand);
@@ -598,11 +632,16 @@ F.closure = async f => {
 };
 
 V.benutzer = async () => {
-  const seq = S.seq, l = (await api('GET', 'admin/users')).users; if (seq !== S.seq) return;
-  page(h`<div class="set"><section><h3>Benutzer</h3><div style="padding-top:12px">${l.map(u => h`<div class="tr"><div><b>${u.name}</b><br><small class="mut">${u.email}<br>${u.role === 'admin' ? 'Administrator' : 'Benutzer'} · 2FA ${u.totp ? 'aktiv' : 'aus'}${u.must_change && ' · Startpasswort noch nicht geändert'}<br>Letzter Login: ${u.last_login ? stamp(u.last_login) : 'noch nicht erfasst'}</small></div>${u.id !== S.me.id && h`<div class="row wrap"><button class="b o s" data-do="user" data-id="${u.id}" data-a="role">${u.role === 'admin' ? 'Zum Benutzer machen' : 'Zum Administrator machen'}</button><button class="b o s" data-do="user" data-id="${u.id}" data-a="password">Neues Passwort</button>${u.totp && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="totp">2FA zurücksetzen</button>`}<button class="ic red" data-do="user" data-id="${u.id}" data-a="del" aria-label="${u.name} löschen" title="Löschen">${icon('trash')}</button></div>`}</div>`)}</div></section>
+  const seq = S.seq, l = (await api('GET', 'admin/users')).users; if (seq !== S.seq) return; S.users = l;
+  page(h`<div class="set"><section><h3>Benutzer</h3><div style="padding-top:12px">${l.map(u => h`<div class="tr"><div><b>${tag(u)}</b><br><small class="mut">${u.email}<br>${u.role === 'admin' ? 'Administrator' : 'Benutzer'} · 2FA ${u.totp ? 'aktiv' : 'aus'}${u.must_change && ' · Startpasswort noch nicht geändert'}<br>Letzter Login: ${u.last_login ? stamp(u.last_login) : 'noch nicht erfasst'}</small></div><div class="row wrap">${u.id !== S.me.id && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="role">${u.role === 'admin' ? 'Zum Benutzer machen' : 'Zum Administrator machen'}</button><button class="b o s" data-do="user" data-id="${u.id}" data-a="password">Neues Passwort</button>${u.totp && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="totp">2FA zurücksetzen</button>`}`}<div class="row" style="gap:0"><button class="ic blue" data-do="editUser" data-id="${u.id}" aria-label="${u.name} bearbeiten" title="Bearbeiten">${icon('edit')}</button>${u.id !== S.me.id && h`<button class="ic red" data-do="user" data-id="${u.id}" data-a="del" aria-label="${u.name} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}</div></section>
   <section class="col"><div><h3>Benutzer anlegen</h3><p class="mut">Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.</p></div><form class="col" data-form="user"><label>Name<input name="name" required maxlength="80"></label><label>E-Mail<input name="email" type="email" required></label><label>Rolle<select name="role"><option value="user">Benutzer</option><option value="admin">Administrator</option></select></label><p class="err" role="alert"></p><div><button class="b p">Anlegen</button></div></form></section></div>`);
 };
 const START = 'Gib es persönlich weiter. Beim ersten Anmelden muss ein eigenes Passwort gewählt werden.';
+A.editUser = d => {
+  const u = S.users.find(x => x.id === +d.id);
+  open(h`<form class="col" data-form="editUser" data-id="${u.id}"><h2>Benutzer bearbeiten</h2><label>Name<input name="name" required maxlength="80" value="${u.name}"></label><label>Farbe<input type="color" name="color" value="${u.color}"></label><p class="mut">Die Farbe steht intern bei den Terminen und bei „Keine Zeit“.</p><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="close">Abbrechen</button></div></form>`);
+};
+F.editUser = async f => { S.me = (await api('PUT', 'admin/users/' + f.dataset.id, formData(f))).me; dlg.close(); await V.benutzer(); toast('Gespeichert'); };
 F.user = async f => { const r = await api('POST', 'admin/users', formData(f)); await V.benutzer(); secret('Startpasswort', START, r.password); };
 A.user = async d => {
   const q = { role: ['Rolle ändern?', 'Administratoren haben Zugriff auf alle Einstellungen.', 'Ändern'], password: ['Neues Passwort erzeugen?', 'Das bisherige Passwort gilt dann nicht mehr.', 'Erzeugen'], totp: ['2FA zurücksetzen?', 'Die Anmeldung ist danach ohne Code möglich, bis 2FA neu eingerichtet wird.', 'Zurücksetzen'], del: ['Benutzer löschen?', 'Auch die verbundenen Handys verlieren den Zugriff.', 'Löschen'] }[d.a];
@@ -651,7 +690,7 @@ V.system = async () => {
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
   <form class="col" data-form="mail"><label>Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
-  <section class="col"><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</section>
+  <section class="col"><div><h3>Gästebuchung</h3><p class="mut">Eingeschaltet sehen Gäste den öffentlichen Kalender und können Termine anfragen. Ausgeschaltet erscheint dort nur die Anmeldung. Termine, Anfragen und schon verschickte Links bleiben erhalten.</p></div><label class="chk"><input type="checkbox" data-do="guestsOn" ${raw(d.guest_booking ? 'checked' : '')}>Öffentlicher Kalender und Anfragen für Gäste</label><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte und abgesagte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
   showEvery();
 };
@@ -703,6 +742,12 @@ const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${
 A.restore = d => restoreForm(d.n); A.restoreUp = () => restoreForm('');
 F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); paint(document.documentElement, S.cfg.colors); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
 F.mail = async f => { const d = formData(f); await api('PUT', 'admin/mail', { ...d, port: +d.port, notify: d.notify.split(/[\s,;]+/).filter(Boolean) }); toast('Gespeichert'); await V.system(); };
+A.guestsOn = async (d, e) => {
+  const on = e.checked;
+  if (!on && !await ask('Gästebuchung ausschalten?', 'Besucher sehen dann keinen Kalender mehr, sondern nur die Anmeldung.', 'Ausschalten')) { e.checked = true; return; }
+  try { await api('PUT', 'admin/guest-booking', { on }); } catch (x) { e.checked = !on; throw x; }
+  S.cfg = await api('GET', 'public/config'); toast(on ? 'Gästebuchung eingeschaltet' : 'Gästebuchung ausgeschaltet');
+};
 A.cancelOn = async (d, e) => { const on = e.checked; try { await api('PUT', 'admin/guest-cancel', { on }); } catch (x) { e.checked = !on; throw x; } toast(on ? 'Gäste dürfen selbst absagen' : 'Absagen durch Gäste ausgeschaltet'); };
 A.testMail = async () => { toast('Testmail gesendet an ' + (await api('POST', 'admin/mail/test')).to); };
 F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy', { ...d, retention_days: +d.retention_days, retention_rejected_days: +d.retention_rejected_days }); S.cfg = await api('GET', 'public/config'); toast('Gespeichert'); await V.system(); };
@@ -713,6 +758,7 @@ F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy'
   document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); tabIcon(); S.month = S.cfg.today.slice(0, 7);
   if (location.pathname === '/anfrage') await decision();
   else if (location.pathname === '/absage') await guestCancel();
+  else if (location.pathname === '/' && !S.cfg.guests) location.replace('/intern');
   else if (location.pathname === '/intern') {
     let me; try { me = (await api('GET', 'me')).me; } catch { login(); return; }
     enter(me);

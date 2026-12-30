@@ -235,6 +235,20 @@ def me(u):
             "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"]))}
 
 
+PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d94a3d", "#a3821a", "#64748b", "#b5388a")
+
+
+def team():
+    """Alle Benutzer mit Farbe. Wer noch keine hat, bekommt die erste freie."""
+    rows = db.all("SELECT id, name, color FROM users ORDER BY id")
+    for u in rows:
+        if not u["color"]:
+            used = {x["color"] for x in rows}
+            u["color"] = next((c for c in PALETTE if c not in used), PALETTE[u["id"] % len(PALETTE)])
+            db.run("UPDATE users SET color=? WHERE id=?", u["color"], u["id"])
+    return rows
+
+
 def ok(**k):
     return jsonify({"ok": True, **k})
 
@@ -322,8 +336,8 @@ def stands_public():
 
 @app.get("/api/public/config")
 def public_config():
-    today = events.now().date()
-    return ok(org=db.get("org"), stands=stands_public(), hours=db.get("hours"), today=today.isoformat(),
+    today, guests = events.now().date(), db.get("guest_booking")
+    return ok(org=db.get("org"), guests=guests, stands=stands_public() if guests else [], hours=db.get("hours") if guests else [], today=today.isoformat(),
               first=first_day().isoformat(), colors=db.get("colors"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
@@ -367,9 +381,15 @@ def next_month(ids):
     return today.isoformat()[:7]
 
 
+def guests_only():
+    if not db.get("guest_booking"):
+        raise Err("Der öffentliche Kalender ist zurzeit ausgeschaltet.", 403)
+
+
 @app.get("/api/public/month")
 def public_month():
     """Status je Tag für einen Stand oder zusammengefasst für alle (stand=all)."""
+    guests_only()
     names = {s["id"]: s["name"] for s in stands_public()}
     ids = list(names) if request.args.get("stand") == "all" else [stand(request.args.get("stand", type=int), active=True)["id"]]
     month = request.args.get("month") or next_month(ids)
@@ -400,6 +420,7 @@ def merged(each):
 
 @app.post("/api/public/requests")
 def public_request():
+    guests_only()
     d = body()
     if d.get("website"):  # unsichtbares Feld, das nur Bots ausfüllen
         return ok()
@@ -511,9 +532,9 @@ def decision_do(action):
     d = body()
     r, rcpt = by_token(d.get("token"))
     # Empfänger ohne eigenes Konto erscheinen mit ihrer Adresse.
-    u = db.one("SELECT name FROM users WHERE lower(email)=?", rcpt.lower())
+    u = db.one("SELECT id, name FROM users WHERE lower(email)=?", rcpt.lower())
     try:
-        return settle(r["id"], action, d.get("force"), u["name"] if u else rcpt)
+        return settle(r["id"], action, d.get("force"), u["name"] if u else rcpt, u and u["id"])
     except Err as e:
         if "conflicts" in e.extra:
             raise Err(e.text, 409, conflict=True) from None
@@ -737,8 +758,11 @@ def calendar():
     stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
     first, count = month_arg()
     begin = dt.datetime.combine(first, dt.time())
-    ids = [s["id"] for s in stands]
-    return ok(stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
+    ids, away = [s["id"] for s in stands], {}
+    for x in db.all("SELECT * FROM absences WHERE date>=? AND date<? ORDER BY user_id", first.isoformat(),
+                    (first + dt.timedelta(days=count)).isoformat()):
+        away.setdefault(x["date"], []).append(x["user_id"])
+    return ok(users=team(), away=away, stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
               events=events.between(ids, begin, begin + dt.timedelta(days=count)), today=events.now().date().isoformat(),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", first.isoformat(),
@@ -764,6 +788,29 @@ def set_day():
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
                 db.run("INSERT INTO day_status(stand_id, date, status, persons) VALUES(?,?,?,?)", sid, day, status, count)
+    return ok()
+
+
+@app.put("/api/absence")
+@need()
+def set_absence():
+    """„Keine Zeit“ für einen Tag oder Zeitraum. Für andere dürfen das nur Administratoren."""
+    d = body()
+    uid = d.get("user", g.user["id"])
+    if uid != g.user["id"]:
+        if g.user["role"] != "admin":
+            raise Err("Das dürfen nur Administratoren für andere eintragen.", 403)
+        fetch("users", uid)
+    first = date(d.get("date"))
+    last = date(d.get("until")) if d.get("until") else first
+    if not 0 <= (last - first).days <= 366:
+        raise Err("Das Ende muss nach dem Beginn liegen, höchstens ein Jahr später.")
+    if not isinstance(d.get("on"), bool):
+        raise Err("Ungültige Anfrage.")
+    with db.tx():
+        db.run("DELETE FROM absences WHERE user_id=? AND date>=? AND date<=?", uid, first.isoformat(), last.isoformat())
+        for i in range((last - first).days + 1 if d["on"] else 0):
+            db.run("INSERT INTO absences VALUES(?,?)", uid, (first + dt.timedelta(days=i)).isoformat())
     return ok()
 
 
@@ -799,7 +846,7 @@ def add_event():
             if not repeat:
                 break
             at = tuple(x + dt.timedelta(weeks=repeat) for x in at)
-        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons))
+        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons, by=g.user["id"]))
 
 
 @app.put("/api/events/<int:eid>")
@@ -837,7 +884,7 @@ def del_event(eid):
 @need()
 def ics_in(sid):
     stand(sid)
-    done, skipped = events.import_ics(sid, request.get_data())
+    done, skipped = events.import_ics(sid, request.get_data(), g.user["id"])
     return ok(done=done, skipped=skipped)
 
 
@@ -878,10 +925,10 @@ def request_rows(where, *args):
 @need()
 def decide(rid, action):
     d = body()
-    return settle(rid, action, d.get("force"), g.user["name"], d.get("again") is True)
+    return settle(rid, action, d.get("force"), g.user["name"], g.user["id"], d.get("again") is True)
 
 
-def settle(rid, action, force, by, again=False):
+def settle(rid, action, force, by, uid=None, again=False):
     """Entscheidet eine offene Anfrage. Mit again wird eine schon abgelehnte doch noch bestätigt."""
     if action not in ("confirm", "reject") or again and action != "confirm":
         raise Err("Nicht gefunden.", 404)
@@ -899,7 +946,7 @@ def settle(rid, action, force, by, again=False):
                 clash(r["stand_id"], start, end, force)
             # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
             eid = events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
-                                signup=r["whole"], persons=r["persons"])
+                                signup=r["whole"], persons=r["persons"], by=uid, by_name="" if uid else by)
             db.run("UPDATE requests SET event_uid=(SELECT uid FROM events WHERE id=?) WHERE id=?", eid, rid)
         db.run("UPDATE requests SET status=?, decided=?, decided_by=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
                events.now().strftime(events.FMT), by, rid)
@@ -1118,7 +1165,8 @@ def save_booking():
 @app.get("/api/admin/users")
 @need("admin")
 def users():
-    return ok(users=[me(u) | {"last_login": u["last_login"]} for u in db.all("SELECT * FROM users ORDER BY name")])
+    colors = {u["id"]: u["color"] for u in team()}
+    return ok(users=[me(u) | {"last_login": u["last_login"], "color": colors[u["id"]]} for u in db.all("SELECT * FROM users ORDER BY name")])
 
 
 @app.post("/api/admin/users")
@@ -1131,6 +1179,18 @@ def add_user():
     db.run("INSERT INTO users(email,name,password,role,must_change) VALUES(?,?,?,?,1)", mail, name, PH.hash(pw),
            "admin" if d.get("role") == "admin" else "user")
     return ok(password=pw)
+
+
+@app.put("/api/admin/users/<int:uid>")
+@need("admin")
+def edit_user(uid):
+    d = body()
+    fetch("users", uid)
+    name, c = text(d, "name", "Name", 80), d.get("color")
+    if not isinstance(c, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+        raise Err("Ungültige Farbe.")
+    db.run("UPDATE users SET name=?, color=? WHERE id=?", name, c.lower(), uid)
+    return ok(me=me(db.one("SELECT * FROM users WHERE id=?", g.user["id"])))
 
 
 def other(uid):
@@ -1172,7 +1232,7 @@ def system():
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
-                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel")})
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking")})
 
 
 @app.put("/api/admin/mail")
@@ -1198,6 +1258,13 @@ def save_mail():
         db.put("smtp", s)
         db.put("notify", notify)
         db.put("mail_error", "")
+    return ok()
+
+
+@app.put("/api/admin/guest-booking")
+@need("admin")
+def save_guest_booking():
+    db.put("guest_booking", body().get("on") is True)
     return ok()
 
 

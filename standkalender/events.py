@@ -101,8 +101,8 @@ def build(title, note, start, end, old=None, repeat=None, until=None):
     return cal.to_ical().decode()
 
 
-def save(stand_id, href, text, external=None):
-    """Legt einen Termin an oder ersetzt ihn."""
+def save(stand_id, href, text, external=None, by=None):
+    """Legt einen Termin an oder ersetzt ihn. by: Benutzer, der ihn neu einträgt."""
     f = parse(text)
     with db.tx() as c:
         dup = db.one("SELECT href FROM events WHERE stand_id=? AND uid=? AND href<>?", stand_id, f["uid"], href)
@@ -117,17 +117,17 @@ def save(stand_id, href, text, external=None):
                       "external=? WHERE id=?", vals + (old["id"],))
             return old["id"]
         return c.execute("INSERT INTO events(uid,title,note,start,end,all_day,recurring,ical,modified,external,"
-                         "stand_id,href) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href)).lastrowid
+                         "stand_id,href,by_user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href, by)).lastrowid
 
 
-def create(stand_id, *args, external=0, signup=0, persons=0, **kw):
+def create(stand_id, *args, external=0, signup=0, persons=0, by=None, by_name="", **kw):
     with db.tx():
-        eid = save(stand_id, uuid.uuid4().hex + ".ics", build(*args, **kw), external)
-        db.run("UPDATE events SET signup=?, persons=? WHERE id=?", signup, persons, eid)
+        eid = save(stand_id, uuid.uuid4().hex + ".ics", build(*args, **kw), external, by)
+        db.run("UPDATE events SET signup=?, persons=?, by_name=? WHERE id=?", signup, persons, by_name, eid)
     return eid
 
 
-def import_ics(stand_id, data):
+def import_ics(stand_id, data, by=None):
     """Übernimmt alle Termine einer ICS-Datei. Vorhandene mit gleicher UID werden aktualisiert."""
     try:
         cal = icalendar.Calendar.from_ical(data)
@@ -151,7 +151,7 @@ def import_ics(stand_id, data):
                 one.add_component(c)
             old = db.one("SELECT href FROM events WHERE stand_id=? AND uid=?", stand_id, uid)
             try:
-                save(stand_id, old["href"] if old else uuid.uuid4().hex + ".ics", one.to_ical().decode())
+                save(stand_id, old["href"] if old else uuid.uuid4().hex + ".ics", one.to_ical().decode(), by=by)
                 done += 1
             except ValueError:
                 skipped += 1
@@ -184,7 +184,7 @@ def between(stand_ids, first, last, skip=None):
     for e in rows:
         if e["id"] == skip:
             continue
-        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external", "signup", "persons")}
+        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external", "signup", "persons", "by_user", "by_name")}
         if not e["recurring"]:
             out.append(base | {"start": e["start"], "end": e["end"]})
             continue

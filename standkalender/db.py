@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -43,6 +43,7 @@ DEFAULTS = {
     "max_days": 365,
     "retention_days": 30,
     "retention_rejected_days": 7,
+    "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
     "backup_every": "daily",  # daily, weekly oder monthly
@@ -126,6 +127,13 @@ def migrate():
             _conn.execute("ALTER TABLE day_status ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
         if v < 7:
             _conn.execute("ALTER TABLE requests ADD COLUMN decided_by TEXT NOT NULL DEFAULT ''")
+        if v < 8:
+            _conn.execute("ALTER TABLE users ADD COLUMN color TEXT NOT NULL DEFAULT ''")  # leer: wird beim ersten Lesen vergeben
+            # Wer den Termin eingetragen oder bestätigt hat. by_name nur bei Empfängern ohne Benutzerkonto.
+            _conn.execute("ALTER TABLE events ADD COLUMN by_user INTEGER REFERENCES users(id) ON DELETE SET NULL")
+            _conn.execute("ALTER TABLE events ADD COLUMN by_name TEXT NOT NULL DEFAULT ''")
+            _conn.execute("CREATE TABLE absences(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+                          "date TEXT NOT NULL, PRIMARY KEY(user_id, date))")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

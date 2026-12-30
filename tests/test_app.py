@@ -767,3 +767,72 @@ def test_backup_failure_mail(monkeypatch):
         jobs.loop()
     m = db.all("SELECT * FROM outbox")
     assert [x["rcpt"] for x in m] == ["admin@example.org"] and "fehlgeschlagen" in m[0]["subject"] and "OSError" in db.get("backup_error")
+
+
+def test_user_colors_and_event_owner():
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    mail_setup()
+    us = a.api("GET", "admin/users")["users"]
+    assert len({u["color"] for u in us}) == 2 and all(u["color"].startswith("#") for u in us)
+    r = a.api("PUT", "admin/users/2", {"name": "Zoe Zwei", "color": "#ABCDEF"})
+    assert r["me"]["id"] == 1
+    for bad in ("red", "#12345", None, "#12345g", "#abcdef;x"):
+        a.api("PUT", "admin/users/2", {"name": "Z", "color": bad}, code=400)
+    b.api("PUT", "admin/users/2", {"name": "Z", "color": "#000000"}, code=403)
+    b.api("POST", "events", ev(day))
+    for _ in range(2):
+        C().api("POST", "public/requests", req(day))
+    a.api("POST", "requests/1/confirm", {})
+    C().api("POST", "decision/confirm", {"token": tokens()["extra@example.org"][0].removesuffix(".ablehnen"), "force": True})
+    cal = lambda: a.api("GET", f"calendar?month={day:%Y-%m}")
+    assert {(e["title"], e["by_user"], e["by_name"]) for e in cal()["events"]} == {
+        ("Geheim", 2, ""), ("Max Muster", 1, ""), ("Max Muster", None, "extra@example.org")}
+    assert next(u for u in cal()["users"] if u["id"] == 2) == {"id": 2, "name": "Zoe Zwei", "color": "#abcdef"}
+    a.api("PUT", "events/1", ev(day, title="Neu"))  # Ändern wechselt die zuständige Person nicht
+    assert db.one("SELECT by_user FROM events WHERE id=1")["by_user"] == 2
+    a.api("DELETE", "admin/users/2")
+    assert db.one("SELECT by_user FROM events WHERE id=1")["by_user"] is None
+    assert not any(x in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}")) for x in ("Zoe", "away", "by_"))
+
+
+def test_absence():
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    put = lambda c, code=200, **kw: c.api("PUT", "absence", {"date": str(day), "on": True} | kw, code=code)
+    away = lambda: b.api("GET", f"calendar?month={day:%Y-%m}")["away"]
+    C().api("PUT", "absence", {"date": str(day), "on": True}, code=401)
+    put(b)
+    put(b)
+    assert away() == {str(day): [2]} and pub(day) == "free"
+    put(b, 403, user=1)
+    put(a, 404, user=99)
+    put(a, 400, on="ja")
+    put(a, 400, until=str(day - dt.timedelta(days=1)))
+    put(a, 400, until=str(day + dt.timedelta(days=400)))
+    put(a, user=2, until=str(day + dt.timedelta(days=3)))
+    assert len(db.all("SELECT * FROM absences")) == 4
+    put(b, on=False)
+    assert str(day) not in away() and len(db.all("SELECT * FROM absences")) == 3
+    put(a, user=2, on=False, until=str(day + dt.timedelta(days=9)))
+    put(b)
+    a.api("DELETE", "admin/users/2")
+    assert not db.all("SELECT * FROM absences")
+
+
+def test_guest_booking_switch():
+    a, day = user(), monday()
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    tok = tokens()["admin@example.org"][0]
+    C().api("PUT", "admin/guest-booking", {"on": False}, code=401)
+    a.api("PUT", "admin/guest-booking", {"on": False})
+    cfg = C().api("GET", "public/config")
+    assert cfg["guests"] is False and cfg["stands"] == [] and cfg["hours"] == []
+    C().api("GET", "public/month?stand=1", code=403)
+    C().api("GET", "public/month?stand=all", code=403)
+    C().api("POST", "public/requests", req(day), code=403)
+    C().api("POST", "decision/confirm", {"token": tok})  # laufende Anfragen lassen sich weiter bearbeiten
+    assert a.api("GET", f"calendar?month={day:%Y-%m}")["events"]
+    a.api("PUT", "admin/guest-booking", {"on": True})
+    assert pub(day) == "partial"
