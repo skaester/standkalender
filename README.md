@@ -14,20 +14,16 @@ Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Lä
 
 Voraussetzung: Proxmox VE 8.4 oder neuer (amd64) mit aktuellen Updates.
 
-**1. Token anlegen** (nur solange dieses Repository privat ist): In GitHub unter *Settings → Developer settings → Fine-grained tokens* einen Token erstellen, nur für dieses Repository, mit der Berechtigung *Contents: Read-only*.
-
-**2. Auf dem Proxmox-Host als root ausführen:**
+**1. Auf dem Proxmox-Host als root ausführen:**
 
 ```bash
-read -rsp "GitHub-Token: " GH_TOKEN; export GH_TOKEN; echo
-curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
-  https://api.github.com/repos/skaester/standkalender/contents/install.sh -o install.sh
-bash install.sh; unset GH_TOKEN
+curl -fsSL https://raw.githubusercontent.com/skaester/standkalender/main/install.sh -o install.sh
+bash install.sh
 ```
 
-Das Skript fragt Container-ID, Name, Speicher, Netzwerk, Port, Admin-E-Mail und die öffentliche Adresse ab. Verändert wird erst nach der Zusammenfassung etwas. Am Ende zeigt es Adresse und Startpasswort.
+Das Skript fragt Container-ID, Name, Speicher, Netzwerk, Port, Admin-E-Mail und die öffentliche Adresse ab. Verändert wird erst nach der Zusammenfassung etwas. Die Frage nach dem GitHub-Token mit Enter überspringen, er ist nur für private Kopien des Repositorys nötig (Berechtigung *Contents: Read-only*). Am Ende zeigt das Skript Adresse und Startpasswort.
 
-**3. Danach in der Weboberfläche** unter *Stände* die Stände und Wochentage festlegen und unter *System* E-Mail-Versand, Backup-Passwort, Datenschutzhinweise und Impressum eintragen.
+**2. Danach in der Weboberfläche** unter *Stände* die Stände und Wochentage festlegen und unter *System* E-Mail-Versand, Backup-Passwort, Datenschutzhinweise und Impressum eintragen.
 
 ## HTTPS
 
@@ -60,7 +56,7 @@ Täglich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der W
 | `standkalender check` / `update` | Updates suchen / installieren |
 | `standkalender admin E-MAIL` | Administrator anlegen oder Passwort und 2FA zurücksetzen |
 | `standkalender backup` | Backup erstellen |
-| `standkalender token` | GitHub-Token erneuern |
+| `standkalender token` | GitHub-Token hinterlegen (nur bei privatem Repository) |
 | `standkalender logs` | Protokoll anzeigen |
 
 ## Datenschutz
