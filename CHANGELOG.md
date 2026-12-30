@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.4.1
+- Auf Handy und Tablet wählt ein kurzer Tipp den Tag nur aus, ein langer Tipp öffnet das Tagesfenster
+
 ## 1.4.0
 - Öffentlicher Kalender mit „Alle Stände“ als Startansicht. Ist nur ein Teil der Stände ausgebucht, zeigt das ein schmaler Balken.
 - Belegte Plätze lassen sich bei „Teilweise belegt“ eintragen, „Ausgebucht“ belegt alle Plätze

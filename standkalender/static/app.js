@@ -366,7 +366,7 @@ function drawCalendar() {
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`].filter(Boolean).join(', ');
     return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
-  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div></div><div class="col" id="day">${dayPanel()}</div></div>`,
+  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Tag lange antippen, um ihn zu öffnen.</p></div><div class="col" id="day">${dayPanel()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
@@ -392,23 +392,36 @@ function dayPanel(win) {
     ${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => h`<button class="ev up" data-do="event" data-i="${S.cal.events.indexOf(e)}"><b>${e.title}</b><span>${e.persons > 0 && people(e.persons)}</span></button>`)}</div>`}</section>`;
   })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`;
 }
-/* Mit der Maus öffnet erst ein Doppelklick das Tagesfenster, per Tipp oder Tastatur genügt einmal.
+/* Klick und kurzer Tipp wählen den Tag aus. Das Tagesfenster öffnen Doppelklick, langer Tipp und Enter.
    Eigene Zeitmessung, weil das Feld nach dem ersten Klick neu gezeichnet wird. */
-let pointer = '', last = { t: 0 };
-document.addEventListener('pointerdown', e => { pointer = e.pointerType; }, true);
+let pointer = '', last = { t: 0 }, press = null, pressed = false;
+const release = () => { if (press) clearTimeout(press.timer); press = null; };
+document.addEventListener('pointerdown', e => {
+  pointer = e.pointerType; pressed = false; release();
+  const b = e.target.closest?.('.g');
+  if (!b || pointer === 'mouse' || !e.isPrimary) return;
+  press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    press = null; pressed = true; navigator.vibrate?.(15);
+    guarded(async () => { await showDay(b.dataset.d); openDay(); }, null, []);
+  }, 500) };
+}, true);
+document.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) release(); }, true);
+['pointerup', 'pointercancel', 'scroll'].forEach(n => document.addEventListener(n, release, true));
+// Nach einem langen Tipp weder das Kontextmenü zeigen noch den Klick beim Loslassen auswerten.
+document.addEventListener('contextmenu', e => { if (pointer !== 'mouse' && e.target.closest?.('.g')) e.preventDefault(); });
+document.addEventListener('click', e => { if (pressed) { pressed = false; e.preventDefault(); e.stopPropagation(); } }, true);
+async function showDay(day) {
+  S.day = day;
+  if (day.slice(0, 7) !== S.month) { S.month = day.slice(0, 7); await V.kalender(); } else drawCalendar();
+}
 document.addEventListener('keydown', () => { pointer = 'key'; }, true);
 A.day = async d => {
+  if (pointer === 'key') { await showDay(d.d); openDay(); return; }
   const mouse = pointer === 'mouse', now = performance.now();
   if (mouse && now - last.t < 500 && (last.jump || last.d === d.d)) { const jump = last.jump; last = { t: 0 }; await jump; openDay(); return; }
   last = { t: now, d: d.d };
-  S.day = d.d;
-  if (d.d.slice(0, 7) !== S.month) {
-    S.month = d.d.slice(0, 7);
-    const load = V.kalender();
-    if (mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); return; } // Knopf nicht sperren, der zweite Klick soll ankommen
-    await load;
-  } else drawCalendar();
-  if (!mouse) openDay();
+  const jump = d.d.slice(0, 7) !== S.month, load = showDay(d.d);
+  if (jump && mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); } else await load; // Knopf nicht sperren, der zweite Klick soll ankommen
 };
 const CHG = {
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
