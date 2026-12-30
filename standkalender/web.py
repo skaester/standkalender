@@ -148,6 +148,22 @@ def number(d, key, lo, hi, label):
     return v
 
 
+def dates(d):
+    """Ein Tag (date) oder mehrere ausgewählte (dates)."""
+    if "dates" not in d:
+        return [date(d.get("date"))]
+    if not isinstance(d["dates"], list) or not 1 <= len(d["dates"]) <= 100:
+        raise Err("Bitte 1 bis 100 Tage auswählen.")
+    return sorted({date(x) for x in d["dates"]})
+
+
+def stand_ids(d):
+    ids = d.get("stands")
+    if not isinstance(ids, list) or not ids:
+        raise Err("Stand fehlt.")
+    return [stand(i)["id"] for i in ids]
+
+
 def stand(sid, active=False):
     r = db.one("SELECT * FROM stands WHERE id=?", sid) if isinstance(sid, int) else None
     if not r or (active and not r["active"]):
@@ -626,6 +642,8 @@ def objections(r):
         found.append("An diesem Tag ist der Stand geschlossen.")
     if x["manual"] == "full":
         found.append("Der Tag ist auf „Ausgebucht“ gestellt, alle Plätze sind belegt.")
+    elif x["nobody"]:
+        found.append("An diesem Tag haben alle Benutzer keine Zeit.")
     elif x["cap"] and x["used"] + r["persons"] > x["cap"]:
         found.append(f"Mit dieser Anfrage wären es {x['used'] + r['persons']} Personen bei {x['cap']} Plätzen.")
     return found
@@ -757,36 +775,98 @@ def totp_off():
 def calendar():
     stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
     first, count = month_arg()
-    begin = dt.datetime.combine(first, dt.time())
+    begin, stop = (dt.datetime.combine(first + dt.timedelta(days=n), dt.time()) for n in (0, count))
     ids = [s["id"] for s in stands]
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
-    return ok(users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
-              events=events.between(ids, begin, begin + dt.timedelta(days=count)), today=events.now().date().isoformat(),
+    evs, asked = events.between(ids, begin, stop), request_ids(lo)
+    for e in evs:
+        e["note"] = split_link(e["note"])[0]
+        e["request"] = asked.get(e["id"])
+    return ok(users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
+              hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
+              notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
-              requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", first.isoformat(),
-                                    (first + dt.timedelta(days=count)).isoformat()))
+              requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", lo, stop.date().isoformat()))
+
+
+def request_ids(since):
+    """Zu welcher gespeicherten Anfrage ein Termin gehört: {Termin: Anfrage}"""
+    out = {x["eid"]: x["rid"] for x in db.all("SELECT e.id eid, r.id rid FROM requests r JOIN events e ON e.uid=r.event_uid "
+                                             "WHERE e.external=1 AND r.status='confirmed' AND r.event_uid<>''")}
+    for r in db.all("SELECT * FROM requests WHERE status='confirmed' AND event_uid='' AND start>=?", since):
+        e = event_of(r)[0]
+        if e:
+            out[e["id"]] = r["id"]
+    return out
+
+
+def split_link(note):
+    """Trennt den Link zur Anfrage ab. Er steht nur für die Handys in der Beschreibung."""
+    m = re.search(r"\n*Anfrage öffnen: \S+/intern#anfragen/\d+\s*$", note)
+    return (note[:m.start()], m[0].strip()) if m else (note, "")
 
 
 @app.put("/api/day")
 @need()
 def set_day():
     d = body()
-    day, status = date(d.get("date")).isoformat(), d.get("status")
+    days, status = dates(d), d.get("status")
     if status is not None and status not in STATUS:
         raise Err("Ungültiger Status.")
-    ids = d.get("stands")
-    if not isinstance(ids, list) or not ids:
-        raise Err("Stand fehlt.")
+    ids = stand_ids(d)
     persons = number(d, "persons", 0, 9999, "Belegte Plätze") if "persons" in d else None
+    if "dates" in d and status == "closed" and d.get("force") is not True:
+        found = [x for day in days for x in booked(ids, day)]
+        if found:
+            raise Err("An diesen Tagen gibt es schon Termine oder Anfragen. Sie bleiben beim Schließen bestehen.", 409, conflicts=found[:30])
     with db.tx():
-        for sid in ids:
-            stand(sid)
+        for sid, day in ((i, x.isoformat()) for i in ids for x in days):
             old = db.one("SELECT persons FROM day_status WHERE stand_id=? AND date=?", sid, day) if persons is None else None
             count = 0 if status != "partial" else old["persons"] if old else persons or 0
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
                 db.run("INSERT INTO day_status(stand_id, date, status, persons) VALUES(?,?,?,?)", sid, day, status, count)
     return ok()
+
+
+def booked(ids, day):
+    """Termine und offene Anfragen eines Tages."""
+    begin = dt.datetime.combine(day, dt.time())
+    marks = ",".join("?" * len(ids))
+    return [{k: e[k] for k in ("title", "start", "end")} for e in events.between(ids, begin, begin + dt.timedelta(days=1))] + [
+        {"title": "Offene Anfrage, " + x["name"], "start": x["start"], "end": x["end"]} for x in db.all(
+            f"SELECT name, start, end FROM requests WHERE status='open' AND stand_id IN ({marks}) AND substr(start,1,10)=?", *ids, day.isoformat())]
+
+
+@app.put("/api/note")
+@need()
+def set_note():
+    """Notiz je Stand und Tag. append ergänzt eine vorhandene. Hat inzwischen jemand anderes geschrieben
+    (old weicht ab), bleiben beide Fassungen untereinander stehen."""
+    d, ids = body(), stand_ids(body())
+    note, days, merged = text(d, "note", "Notiz", 2000, need=d.get("append") is True), dates(d), False
+    with db.tx():
+        for sid, day in ((i, x.isoformat()) for i in ids for x in days):
+            row = db.one("SELECT note FROM day_notes WHERE stand_id=? AND date=?", sid, day)
+            now, new = row["note"] if row else "", note
+            if now and d.get("append") is True:
+                new = f"{now}\n{note}"
+            elif now and now != note and d.get("old", now) != now:
+                new, merged = f"{now}\n{note}".strip(), True
+            if len(new) > 10000:
+                raise Err("Die Notiz ist zu lang.")
+            if new == now:
+                continue
+            db.run("DELETE FROM day_notes WHERE stand_id=? AND date=?", sid, day)
+            if new:
+                db.run("INSERT INTO day_notes VALUES(?,?,?,?,?)", sid, day, new, g.user["name"], events.now().strftime(events.FMT))
+    return ok(merged=merged, note=db.one("SELECT * FROM day_notes WHERE stand_id=? AND date=?", ids[0], days[0].isoformat()))
+
+
+def open_days(first, count):
+    """Tage, an denen mindestens ein Stand offen ist."""
+    shown = events.days([x["id"] for x in db.all("SELECT id FROM stands WHERE active=1")], first, count).values()
+    return {d for one in shown for d, x in one.items() if x["status"] != "closed"}
 
 
 def absence_runs(uid=None):
@@ -805,29 +885,44 @@ def absence_runs(uid=None):
 @need()
 def set_absence():
     """„Keine Zeit“ für einen Tag oder Zeitraum. Für andere dürfen das nur Administratoren.
-    Beim Austragen entfernt whole den ganzen Zeitraum, in dem der Tag liegt."""
+    Beim Austragen entfernt whole den ganzen Zeitraum, in dem der Tag liegt.
+    Ein Zeitraum wird ganz gespeichert, die Oberfläche blendet geschlossene Tage nur aus. So stimmt er auch, wenn sich
+    Wochentage oder Urlaub später ändern. Einzeln ausgewählte geschlossene Tage werden übersprungen."""
     d = body()
     uid = d.get("user", g.user["id"])
     if uid != g.user["id"]:
         if g.user["role"] != "admin":
             raise Err("Das dürfen nur Administratoren für andere eintragen.", 403)
         fetch("users", uid)
-    first = date(d.get("date"))
+    days = dates(d)
+    first = days[0]
     last = date(d.get("until")) if d.get("until") else first
     if not 0 <= (last - first).days <= 366:
         raise Err("Das Ende muss nach dem Beginn liegen, höchstens ein Jahr später.")
     if not isinstance(d.get("on"), bool):
         raise Err("Ungültige Anfrage.")
+    if "dates" not in d:
+        days = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
+    count = len(days)
+    if d["on"]:
+        there = open_days(days[0], (days[-1] - days[0]).days + 1)
+        usable = [x for x in days if x.isoformat() in there]
+        count = len(usable)
+        if not usable:
+            raise Err("An diesem Tag ist geschlossen." if len(days) == 1 else "An diesen Tagen ist kein Stand offen.")
+        if "dates" in d:
+            days = usable
     with db.tx():
         if d.get("whole") is True and not d["on"]:
             for r in absence_runs(uid):
                 if r["first"] <= first.isoformat() <= r["last"]:
-                    first, last = dt.date.fromisoformat(r["first"]), dt.date.fromisoformat(r["last"])
+                    db.run("DELETE FROM absences WHERE user_id=? AND date>=? AND date<=?", uid, r["first"], r["last"])
                     break
-        db.run("DELETE FROM absences WHERE user_id=? AND date>=? AND date<=?", uid, first.isoformat(), last.isoformat())
-        for i in range((last - first).days + 1 if d["on"] else 0):
-            db.run("INSERT INTO absences VALUES(?,?)", uid, (first + dt.timedelta(days=i)).isoformat())
-    return ok()
+        for x in days:
+            db.run("DELETE FROM absences WHERE user_id=? AND date=?", uid, x.isoformat())
+            if d["on"]:
+                db.run("INSERT INTO absences VALUES(?,?)", uid, x.isoformat())
+    return ok(count=count)
 
 
 def events_at(sid, start, end, skip=None):
@@ -855,6 +950,18 @@ def add_event():
         repeat, until = number(d, "repeat", 1, 4, "Wiederholung"), date(d.get("until"))
         if not start.date() < until <= start.date() + dt.timedelta(days=1100):
             raise Err("Bitte ein Enddatum innerhalb von drei Jahren wählen.")
+    if "dates" in d:
+        if repeat or end.date() != start.date():
+            raise Err("Bei mehreren Tagen muss der Termin am selben Tag enden.")
+        spans = [tuple(dt.datetime.combine(x, t.time()) for t in (start, end)) for x in dates(d)]
+        with db.tx():
+            found = [e for x in spans for e in events_at(s["id"], *x)]
+            if found and d.get("force") is not True:
+                raise Err("An diesen Tagen ist der Stand zu der Zeit schon belegt.", 409,
+                          conflicts=[{k: e[k] for k in ("title", "start", "end")} for e in found[:30]])
+            for x in spans:
+                events.create(s["id"], title, note, *x, persons=persons, by=g.user["id"])
+        return ok(count=len(spans))
     with db.tx():
         at = (start, end)
         while at[0].date() <= (until or start.date()):
@@ -873,13 +980,14 @@ def edit_event(eid):
         raise Err("Serien bitte in der Kalender-App ändern oder hier löschen und neu anlegen.")
     s = stand(d.get("stand"))
     start, end = span(d)
-    title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
+    title, note = text(d, "title", "Titel"), split_link(text(d, "note", "Notiz", 2000, need=False))[0]
     with db.tx():
         if not e["signup"]:
             clash(s["id"], start, end, d.get("force"), skip=eid)
         persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else e["persons"]
         if e["persons"] and persons and note == people(e["persons"]):
             note = people(persons)  # Notiz aus der Anfrage, sie steht auch auf den Handys
+        note = "\n".join(x for x in (note, split_link(e["note"])[1]) if x)
         cal = events.build(title, note, start, end, old=e["ical"])
         db.run("UPDATE events SET persons=? WHERE id=?", persons, eid)
         if s["id"] != e["stand_id"]:
@@ -961,7 +1069,9 @@ def settle(rid, action, force, by, uid=None, again=False):
             if not r["whole"]:
                 clash(r["stand_id"], start, end, force)
             # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
-            eid = events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
+            # Der Link zeigt die Kontaktdaten erst nach der Anmeldung.
+            link = BASE_URL and f"Anfrage öffnen: {BASE_URL}/intern#anfragen/{rid}"
+            eid = events.create(r["stand_id"], r["name"], "\n".join(x for x in (people(r["persons"]), link) if x), start, end, external=1,
                                 signup=r["whole"], persons=r["persons"], by=uid, by_name="" if uid else by)
             db.run("UPDATE requests SET event_uid=(SELECT uid FROM events WHERE id=?) WHERE id=?", eid, rid)
         db.run("UPDATE requests SET status=?, decided=?, decided_by=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],

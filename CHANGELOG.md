@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.9.0
+- Mehrere Tage mit Strg + Klick auswählen und gemeinsam bearbeiten: Status, Termin, Notiz und „Keine Zeit“
+- Notiz je Stand und Tag, sichtbar nur intern
+- „Keine Zeit“ erscheint nur noch an Tagen, an denen ein Stand offen ist
+- Haben alle Benutzer an einem Tag keine Zeit, steht er automatisch auf „Ausgebucht“
+- Termine aus Anfragen verlinken auf die Anfrage, auch auf verbundenen Handys
+
 ## 1.8.1
 - „Keine Zeit“: Zeiträume werden mit Beginn und Ende angezeigt und lassen sich mit einem Klick ganz oder nur für einen Tag austragen
 - Die Namen bei „Keine Zeit“ stehen als farbig gefülltes Feld im Kalender, so wie der Status

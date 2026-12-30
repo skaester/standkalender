@@ -128,7 +128,7 @@ def test_request_flow_and_recipients(monkeypatch):
     a.api("POST", "requests/1/confirm", {"force": True}, code=409)
     e = db.one("SELECT * FROM events WHERE external=1")
     assert all("4 Personen" in m["body"] for m in db.all("SELECT * FROM outbox"))
-    assert e["note"] == "4 Personen"
+    assert e["note"] == "4 Personen\nAnfrage öffnen: https://kalender.example.org/intern#anfragen/1"
     assert e["title"] == "Max Muster" and "max@" not in e["ical"]
     sent = []
     monkeypatch.setattr(jobs, "deliver", lambda *x: sent.append(x))
@@ -303,7 +303,7 @@ def test_migration_from_first_version():
     r = user().api("GET", "requests")["requests"][0]
     assert (r["name"], r["persons"], r["stand"]) == ("Alt", 0, "Stand A")
     user("b@example.org").api("POST", "requests/1/confirm", {})
-    assert db.one("SELECT note FROM events")["note"] == ""
+    assert web.split_link(db.one("SELECT note FROM events")["note"])[0] == ""
 
 
 def mail_setup():
@@ -545,7 +545,8 @@ def test_capacity():
     e = db.one("SELECT * FROM events WHERE persons=5")
     a.api("PUT", f"events/{e['id']}", {"stand": 1, "title": e["title"], "note": e["note"], "start": e["start"], "end": e["end"], "persons": 2})
     e = db.one("SELECT * FROM events WHERE id=?", e["id"])
-    assert (e["persons"], e["note"], e["signup"]) == (2, "2 Personen", 1) and pub(day) == "partial"
+    assert (e["persons"], web.split_link(e["note"]), e["signup"]) == (
+        2, ("2 Personen", "Anfrage öffnen: https://kalender.example.org/intern#anfragen/2"), 1) and pub(day) == "partial"
     a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "B", "active": True}]})  # ohne Angabe unverändert
     assert db.one("SELECT capacity c FROM stands")["c"] == 10
     for bad in (-1, "x", 1.5, None):
@@ -846,3 +847,103 @@ def test_guest_booking_switch():
     assert a.api("GET", f"calendar?month={day:%Y-%m}")["events"]
     a.api("PUT", "admin/guest-booking", {"on": True})
     assert pub(day) == "partial"
+
+
+def test_nobody_available():
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    x = {"date": str(day), "on": True}
+    a.api("PUT", "absence", x)
+    assert pub(day) == "free"
+    C().api("POST", "public/requests", req(day))
+    b.api("PUT", "absence", x)
+    assert "keine Zeit" in a.api("POST", "requests/1/confirm", {}, code=409)["error"]
+    a.api("POST", "requests/1/reject", {})
+    assert pub(day) == "full" and pub(day + dt.timedelta(days=1)) == "free"
+    C().api("POST", "public/requests", req(day), code=409)
+    info = a.api("GET", f"calendar?month={day:%Y-%m}")["days"]["1"][str(day)]
+    assert info["nobody"] and info["auto"] == "full" and info["real"] == 0
+    st = lambda s: a.api("PUT", "day", {"date": str(day), "status": s, "stands": [1]})
+    st("partial")
+    assert pub(day) == "full"
+    st("free")  # von Hand auf Frei gilt
+    assert pub(day) == "free"
+    st("closed")
+    assert pub(day) == "closed"
+    st(None)
+    b.api("PUT", "absence", x | {"on": False})
+    assert pub(day) == "free"
+
+
+def test_absence_only_on_open_days():
+    a, day = user(), monday()
+    db.put("hours", [h | {"open": i in (4, 5)} for i, h in enumerate(db.get("hours"))])
+    put = lambda code=200, **kw: a.api("PUT", "absence", {"on": True} | kw, code=code)
+    fri = day + dt.timedelta(days=4)
+    put(400, date=str(day))
+    put(400, date=str(day), until=str(day + dt.timedelta(days=3)))
+    assert put(date=str(day), until=str(day + dt.timedelta(days=13)))["count"] == 4
+    assert len(web.absence_runs()) == 1  # der Zeitraum bleibt zusammen
+    put(date=str(fri), on=False, whole=True)
+    assert not web.absence_runs()
+    some = [str(day + dt.timedelta(days=i)) for i in (0, 4, 5, 7, 11)]
+    assert put(dates=some)["count"] == 3
+    assert sum(1 for _ in db.all("SELECT * FROM absences")) == 3
+    put(400, dates=some[:1])
+    put(dates=some, on=False)
+    assert not web.absence_runs()
+    for bad in ([], "x", [1], ["2027-02-30"], [str(day)] * 101):
+        put(400, dates=bad)
+
+
+def test_many_days():
+    a, day = user(), monday()
+    two = [str(day), str(day + dt.timedelta(days=2))]
+    st = lambda s, code=200, **kw: a.api("PUT", "day", {"dates": two, "status": s, "stands": [1]} | kw, code=code)
+    st("full")
+    assert [pub(d) for d in two] == ["full", "full"]
+    st(None)
+    r = a.api("POST", "events", ev(day, dates=two))
+    assert r["count"] == 2 and [e["start"] for e in db.all("SELECT start FROM events ORDER BY start")] == [f"{d}T10:00" for d in two]
+    r = a.api("POST", "events", ev(day, dates=two + [str(day + dt.timedelta(days=3))]), code=409)
+    assert [c["start"][:10] for c in r["conflicts"]] == two and len(db.all("SELECT * FROM events")) == 2
+    a.api("POST", "events", ev(day, dates=two, repeat=1, until=str(day + dt.timedelta(days=30))), code=400)
+    C().api("POST", "public/requests", req(day))
+    assert len(st("closed", 409)["conflicts"]) == 3
+    assert pub(day) != "closed"
+    st("closed", force=True)
+    assert [pub(d) for d in two] == ["closed", "closed"] and len(db.all("SELECT * FROM events")) == 2
+
+
+def test_day_notes():
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    put = lambda c, note, code=200, **kw: c.api("PUT", "note", {"date": str(day), "stands": [1], "note": note} | kw, code=code)
+    C().api("PUT", "note", {}, code=401)
+    assert put(a, "Schlüssel\nim Büro", old="")["note"]["by_name"] == "A"
+    r = put(b, "Anderes", old="")
+    assert r["merged"] and r["note"]["note"] == "Schlüssel\nim Büro\nAnderes"
+    assert put(b, "Neu", old=r["note"]["note"])["note"]["note"] == "Neu"
+    put(b, "Mehr", append=True, dates=[str(day), str(day + dt.timedelta(days=1))])
+    notes = a.api("GET", f"calendar?month={day:%Y-%m}")["notes"]
+    assert [n["note"] for n in notes] == ["Neu\nMehr", "Mehr"][:len(notes)]
+    put(a, "", append=True, code=400)
+    put(a, "x" * 2001, code=400)
+    assert put(a, "", old="Neu\nMehr")["note"] is None
+    assert "Mehr" not in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}"))
+
+
+def test_event_links_to_request():
+    a, day = user(), monday()
+    a.api("POST", "events", ev(day))
+    C().api("POST", "public/requests", req(day))
+    a.api("POST", "requests/1/confirm", {"force": True})
+    get = lambda: {e["title"]: e for e in a.api("GET", f"calendar?month={day:%Y-%m}")["events"]}
+    e = get()["Max Muster"]
+    assert e["request"] == 1 and e["note"] == "4 Personen" and get()["Geheim"]["request"] is None
+    a.api("PUT", f"events/{e['id']}", {"stand": 1, "title": "Max Muster", "note": "Neu", "persons": 4, "start": e["start"], "end": e["end"]})
+    assert get()["Max Muster"]["note"] == "Neu" and "#anfragen/1" in db.one("SELECT ical FROM events WHERE external=1")["ical"].replace("\r\n ", "")
+    db.run("UPDATE requests SET event_uid=''")  # ältere Anfragen werden über Stand, Tag und Name zugeordnet
+    assert get()["Max Muster"]["request"] == 1
+    a.api("DELETE", "requests/1")
+    assert get()["Max Muster"]["request"] is None

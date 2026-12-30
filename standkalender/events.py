@@ -233,6 +233,9 @@ def days(stand_ids, first, count):
     hours = {d: day_hours(d) for d in grid}
     off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
     shut = closures(grid[0], grid[-1])
+    # Haben alle Benutzer "Keine Zeit" eingetragen, kann niemand den Stand betreuen.
+    alone = {r["date"] for r in db.all("SELECT date FROM absences WHERE date>=? AND date<=? GROUP BY date "
+                                       "HAVING count(*)=(SELECT count(*) FROM users)", grid[0].isoformat(), grid[-1].isoformat())}
     out = {}
     for sid in stand_ids:
         out[sid] = {}
@@ -248,15 +251,17 @@ def days(stand_ids, first, count):
             closure = next((c["title"] for c in shut if c["first"] <= d.isoformat() <= c["last"]
                             and (c["stands"] is None or sid in c["stands"])), None)
             # Die Belegung richtet sich nach Personen. Ohne vorgegebene Plätze wird ein Tag nie von selbst "Ausgebucht".
-            auto = ("closed" if closure or not is_open else "full" if cap and used >= cap
+            nobody = d.isoformat() in alone
+            auto = ("closed" if closure or not is_open else "full" if nobody or cap and used >= cap
                     else "partial" if touched or groups else "free")
             man, extra = manual.get((sid, d.isoformat()), (None, 0))
             status, real = man or auto, used
             if man == "partial":  # von Hand eingetragene Personen kommen dazu und können den Tag füllen
                 used += extra
-                status = "full" if cap and used >= cap else man
-            elif man == "full":  # ausgebucht heißt, dass alle Plätze vergeben sind
+                status = "full" if nobody or cap and used >= cap else man
+            nobody = nobody and status == "full" and man != "full"
+            if man == "full" or nobody:  # ausgebucht heißt, dass alle Plätze vergeben sind
                 used = max(used, cap)
             out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
-                                       "events": touched, "groups": groups, "persons": persons, "closure": closure}
+                                       "events": touched, "groups": groups, "persons": persons, "closure": closure, "nobody": nobody}
     return out
