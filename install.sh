@@ -65,8 +65,10 @@ Z
 read -rp "Installation starten? [J/n] " ok
 [[ ${ok:-j} =~ ^[JjYy]$ ]] || die "Abgebrochen. Es wurde nichts verändert."
 
+# mktemp legt den Ordner nur für root lesbar an. Die umask muss 022 bleiben: Proxmox vererbt sie an den Ordner des
+# Containers, auf den der unprivilegierte Container sonst nicht zugreifen kann.
+umask 022
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
-umask 077
 echo "Lade den Standkalender …"
 { [ -n "$TOKEN" ] && printf 'header = "Authorization: Bearer %s"\n' "$TOKEN"; true; } |
   curl -fsSL --retry 3 -K - "$API/repos/$REPO/tarball/$BRANCH" -o "$WORK/src.tgz" ||
@@ -90,6 +92,10 @@ TPL=$(pveam available --section system | awk '$2 ~ /^debian-13-standard_.*amd64/
 TSTORE=$(pvesm status --content vztmpl --enabled 1 | awk 'NR>1 && $3=="active"{print $1; exit}')
 [ -n "$TSTORE" ] || die "Kein Speicher für Container-Vorlagen gefunden."
 pveam list "$TSTORE" | grep -F "$TPL" >/dev/null || pveam download "$TSTORE" "$TPL"
+
+# Reste eines abgebrochenen Versuchs (die ID ist frei) können noch zu strenge Rechte haben.
+for d in "/var/lib/lxc/$CTID" "/var/lib/lxc/$CTID/rootfs"; do [ ! -d "$d" ] || chmod 755 "$d"; done
+chmod a+r /var/lib/pve-manager/apl-info/* 2>/dev/null || true
 
 echo "Erstelle Container $CTID …"
 pct create "$CTID" "$TSTORE:vztmpl/$TPL" --hostname "$HOST" --cores 2 --memory "$RAM" --swap 512 \
