@@ -221,13 +221,14 @@ def days(stand_ids, first, count):
     manual = {(r["stand_id"], r["date"]): r["status"] for r in db.all("SELECT * FROM day_status")}
     parsed, signups = {}, {}
     for e in evs:
-        if e["signup"]:  # Anmeldungen zählen als Personen, nicht als belegte Stunden
+        if e["signup"]:
             key = (e["stand_id"], e["start"][:10])
             g, p = signups.get(key, (0, 0))
             signups[key] = (g + 1, p + e["persons"])
             continue
         parsed.setdefault(e["stand_id"], []).append(
-            (dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"])))
+            (dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"]), e["persons"]))
+    caps = {s["id"]: s["capacity"] for s in db.all("SELECT id, capacity FROM stands")}
     grid = [(first + dt.timedelta(days=i)) for i in range(count)]
     hours = {d: day_hours(d) for d in grid}
     off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
@@ -236,27 +237,21 @@ def days(stand_ids, first, count):
     for sid in stand_ids:
         out[sid] = {}
         for d in grid:
-            is_open, lo, hi = hours[d]
-            is_open = is_open and sid not in off[d.weekday()]
+            is_open = hours[d][0] and sid not in off[d.weekday()]
             midnight = dt.datetime.combine(d, dt.time())
-            booked, pos, touched = 0, lo, False
-            for s, t in sorted(parsed.get(sid, [])):
-                if s < midnight + dt.timedelta(days=1) and t > midnight:
-                    touched = True
-                    a, b = max(s, pos), min(t, hi)
-                    if b > a:
-                        booked += (b - a).total_seconds() / 60
-                        pos = b
-            total = (hi - lo).total_seconds() / 60
             groups, persons = signups.get((sid, d.isoformat()), (0, 0))
+            touched, used, cap = 0, persons, caps.get(sid, 0)
+            for s, t, n in parsed.get(sid, []):
+                if s < midnight + dt.timedelta(days=1) and t > midnight:
+                    touched += 1
+                    used += n
             closure = next((c["title"] for c in shut if c["first"] <= d.isoformat() <= c["last"]
                             and (c["stands"] is None or sid in c["stands"])), None)
-            # Anmeldungen führen nie von selbst zu "Ausgebucht", das entscheidet der interne Bereich.
-            auto = ("closed" if closure or not is_open else "full" if booked >= total
+            # Die Belegung richtet sich nach Personen. Ohne vorgegebene Plätze wird ein Tag nie von selbst "Ausgebucht".
+            auto = ("closed" if closure or not is_open else "full" if cap and used >= cap
                     else "partial" if touched or groups else "free")
             man = manual.get((sid, d.isoformat()))
             status = man or auto
-            out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "booked": booked,
-                                       "groups": groups, "persons": persons, "closure": closure,
-                                       "open": 0 if status == "closed" else total}
+            out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "used": used, "cap": cap,
+                                       "events": touched, "groups": groups, "persons": persons, "closure": closure}
     return out

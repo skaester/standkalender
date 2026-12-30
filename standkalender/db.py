@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -46,7 +46,7 @@ DEFAULTS = {
     "backup_time": "03:00",
     "backup_keep": 14,
     "smtp": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "sender": ""},
-    "notify": [],  # weitere Empfänger zusätzlich zu allen Benutzern
+    "notify": [],  # Empfänger bei neuen Anfragen, sie dürfen per E-Mail entscheiden
     "mail_error": "",
     "imprint": "",
     "privacy": "",
@@ -109,6 +109,12 @@ def migrate():
             _conn.execute("ALTER TABLE events ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
             _conn.execute("CREATE TABLE closures(id INTEGER PRIMARY KEY, first TEXT NOT NULL, last TEXT NOT NULL, "
                           "title TEXT NOT NULL, public INTEGER NOT NULL DEFAULT 0, stands TEXT)")  # stands NULL = alle
+        if v < 5:  # Verbindet eine bestätigte Anfrage mit ihrem Termin. Leer bei älteren Anfragen.
+            _conn.execute("ALTER TABLE requests ADD COLUMN event_uid TEXT NOT NULL DEFAULT ''")
+            # Plätze (Personen) pro Tag, 0 = keine Vorgabe
+            _conn.execute("ALTER TABLE stands ADD COLUMN capacity INTEGER NOT NULL DEFAULT 0")
+            _conn.execute("UPDATE events SET persons=CAST(note AS INTEGER) WHERE external=1 AND persons=0 "
+                          "AND note GLOB '[0-9]* Person*'")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

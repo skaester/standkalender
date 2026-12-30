@@ -18,7 +18,7 @@ const PATHS = {
   dark: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z', system: 'M3 5h18v12H3zM8 21h8', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6', off: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M9.5 13l5 5M14.5 13l-5 5',
   eye: 'M2 12c4-8 16-8 20 0-4 8-16 8-20 0zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', eyeoff: 'M4 4l16 16M9 5.6c5-1.500 10.500.500 13 6.400a13 13 0 0 1-3 4M6 7.500A13 13 0 0 0 2 12c3 6.500 9.500 8 14.500 5.500M10 10a3 3 0 0 0 4 4',
-  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', up: 'M5 15l7-7 7 7', warn: 'M12 4L2.5 20h19zM12 10v4M12 17v.1', down: 'M5 9l7 7 7-7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18',
 };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 const NAMES = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', closed: 'Geschlossen' };
@@ -43,7 +43,6 @@ const grid = m => {
   const all = Array.from({ length: len }, (_, i) => add(first, i));
   return all[35].slice(0, 7) === m ? all : all.slice(0, all[28].slice(0, 7) === m ? 35 : 28);
 };
-const hrs = min => (min / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 });
 const range = e => e.start.slice(0, 10) === e.end.slice(0, 10) ? `${short(e.start)} · ${e.start.slice(11)} bis ${e.end.slice(11)}`
   : `${short(e.start)}, ${e.start.slice(11)} bis ${short(e.end)}, ${e.end.slice(11)}`;
 
@@ -178,10 +177,10 @@ function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML
 A.close = () => dlg.close();
 let answer;
 /* Rückfrage; liefert true bei Zustimmung. */
-function ask(title, text, yes) {
+function ask(title, text, yes, extra) {
   return new Promise(ok => {
     answer = ok;
-    open(h`<div class="col"><h2>${title}</h2><p class="pre">${text}</p><div class="row wrap"><button class="b p" data-do="yes">${yes}</button><button class="b o" data-do="close">Abbrechen</button></div></div>`);
+    open(h`<div class="col"><h2>${title}</h2><p class="pre">${text}</p>${extra}<div class="row wrap"><button class="b p" data-do="yes">${yes}</button><button class="b o" data-do="close">Abbrechen</button></div></div>`);
   });
 }
 A.yes = () => { const a = answer; answer = null; dlg.close(); a?.(true); };
@@ -216,13 +215,15 @@ A.stand = async d => { S.stand = d.id === 'all' ? 'all' : +d.id; await S.reload(
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
 /* Einstellbare Farben. Die Schrift darauf wird nach Kontrast gewählt. */
-const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a' } };
-const VARS = { free: 'free', partial: 'part', full: 'full' };
+const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db', vacation: '#e8730c' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a', vacation: '#ff9d45' } };
+const VARS = { free: 'free', partial: 'part', full: 'full', vacation: 'vac' };
+const CNAMES = { ...NAMES, vacation: 'Urlaub (Balken)' };
+const color = (c, m, k) => c?.[m][k] || STD[m][k]; // ältere Einstellungen kennen den Urlaub noch nicht
 const lum = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((a, x, i) => a + x * [.2126, .7152, .0722][i], 0);
 const inkOn = c => (lum(c) + .05) / .061 > 1.05 / (lum(c) + .05) ? '#0b1a1e' : '#ffffff';
 function paint(el, c) {
   for (const [k, v] of Object.entries(VARS)) for (const [n, f] of [['', x => x], ['-t', inkOn]]) {
-    if (c) el.style.setProperty(`--${v}${n}`, `light-dark(${f(c.light[k])},${f(c.dark[k])})`); else el.style.removeProperty(`--${v}${n}`);
+    if (c) el.style.setProperty(`--${v}${n}`, `light-dark(${f(color(c, 'light', k))},${f(color(c, 'dark', k))})`); else el.style.removeProperty(`--${v}${n}`);
   }
 }
 
@@ -233,24 +234,27 @@ A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' :
 
 async function loadPublic() {
   const seq = ++S.seq, d = await api('GET', `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`);
-  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.month = d.month; drawPublic(); }
+  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.month = d.month; drawPublic(); }
 }
 const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
 function drawPublic() {
   const c = S.cfg, days = grid(S.month), keep = $('#req') && formData($('#req'));
   if (!S.data[S.day] || !askable(S.day)) S.day = '';
+  const isVac = s => s?.slice(0, 7) === S.month && S.vac.has(s);
+  const vac = (s, i) => isVac(s) ? `<u class="vac${i % 7 && isVac(days[i - 1]) ? '' : ' s'}${i % 7 < 6 && isVac(days[i + 1]) ? '' : ' e'}"></u>` : '';
   const cells = days.map((s, i) => {
     const st = S.data[s], shown = s.slice(0, 7) === S.month;
     if (!shown) return h`<div class="d out"><span>${+s.slice(8)}</span></div>`;
     const same = n => { const o = days[n]; return o && o.slice(0, 7) === S.month && S.data[o] === st && (o < c.today) === (s < c.today); };
     const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel'].filter(Boolean).join(' ');
-    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}">${st === 'closed' ? '' : '<i></i>'}<span>${+s.slice(8)}</span></button>`);
+    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}${S.vac.has(s) ? ', Urlaub' : ''}">${st === 'closed' ? '' : '<i></i>'}${vac(s, i)}<span>${+s.slice(8)}</span></button>`);
   });
-  root.innerHTML = h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div><div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}</div>${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b></p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`;
+  root.innerHTML = h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div><div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b></p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`;
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
 const groups = (g, p) => `${g === 1 ? '1 Gruppe' : g + ' Gruppen'}${p ? ', ' + people(p) : ''}`;
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const people = n => +n === 1 ? '1 Person' : `${n} Personen`;
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 const hm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -342,16 +346,25 @@ const picked = () => S.cal.stands.filter(s => S.stand === 'all' || s.id === S.st
 function sum(day) {
   const l = picked().map(s => S.cal.days[s.id][day]), on = l.filter(x => x.status !== 'closed');
   const all = st => on.every(x => x.status === st);
-  return { status: !on.length ? 'closed' : all('free') ? 'free' : all('full') ? 'full' : 'partial', booked: on.reduce((a, x) => a + x.booked, 0), open: on.reduce((a, x) => a + x.open, 0), persons: l.reduce((a, x) => a + x.persons, 0), groups: l.reduce((a, x) => a + x.groups, 0) };
+  const off = l.filter(x => x.status === 'closed'), mine = new Set(picked().map(s => s.id));
+  const tot = (list, k) => list.reduce((n, x) => n + x[k], 0), capped = on.filter(x => x.cap);
+  return {
+    status: !on.length ? 'closed' : all('free') ? 'free' : all('full') ? 'full' : 'partial',
+    used: tot(capped, 'used'), cap: tot(capped, 'cap'), loose: tot(on.filter(x => !x.cap), 'used'), groups: tot(on, 'groups'), // loose: Stände ohne vorgegebene Plätze
+    late: tot(off, 'events'), latePeople: tot(off, 'persons'), lateGroups: tot(off, 'groups'), vac: off.find(x => x.closure)?.closure,
+    reqs: S.cal.requests.filter(r => mine.has(r.stand_id) && r.start.slice(0, 10) === day).length,
+  };
 }
 function drawCalendar() {
-  const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ b: a.b + x.booked, o: a.o + x.open }), { b: 0, o: 0 });
+  const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
     const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today'].filter(Boolean).join(' ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${NAMES[x.status]}${x.open ? `, ${hrs(x.booked)} von ${hrs(x.open)} Stunden belegt` : ''}${x.groups ? `, angemeldet ${groups(x.groups, x.persons)}` : ''}"><b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span>${x.groups > 0 && h`<span class="pp">${x.persons ? people(x.persons) : groups(x.groups, 0)}</span>`}${x.open > 0 && h`<span class="m">${hrs(x.booked)} / ${hrs(x.open)} Std.<u><u style="width:${Math.round(x.booked / x.open * 100)}%"></u></u></span>`}</button>`;
+    const late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
+    const say = [NAMES[x.status], x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`].filter(Boolean).join(', ');
+    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<b>${+s.slice(8)}</b><span class="st ${x.status}">${SHORT[x.status]}</span><span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div></div><div class="col" id="day">${dayPanel()}</div></div>`,
-    h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}<span><b>${tot.o ? Math.round(tot.b / tot.o * 100) : 0} % belegt</b> <span class="mut">(${hrs(tot.b)} von ${hrs(tot.o)} Std.)</span></span></div>`);
+    h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
 /* Fenster mit allem zu einem Tag. Nach Änderungen kehrt die Ansicht dorthin zurück (S.back). */
@@ -370,8 +383,8 @@ function dayPanel(win) {
   ${many && h`<label>Status für alle Stände<select data-chg="allStatus"><option value="-">Bitte wählen</option><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label>`}
   ${picked().map(s => {
     const x = S.cal.days[s.id][d], all = S.cal.events.filter(e => e.stand_id === s.id && e.start < next && (e.end > d + 'T00:00' || e.start >= d)), evs = all.filter(e => !e.signup), ups = all.filter(e => e.signup);
-    return h`<section class="stand"><h3>${s.name}</h3><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
-    <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring) && h`<br><small class="mut">${[e.recurring && 'Serie', e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>
+    return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
+    <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring || e.persons) && h`<br><small class="mut">${[e.persons > 0 && people(e.persons), e.recurring && 'Serie', e.note !== people(e.persons) && e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>
     ${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => h`<button class="ev up" data-do="event" data-i="${S.cal.events.indexOf(e)}"><b>${e.title}</b><span>${e.persons > 0 && people(e.persons)}</span></button>`)}</div>`}</section>`;
   })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`;
 }
@@ -386,7 +399,7 @@ function eventForm(e) {
   const x = S.cal.hours[wday(S.day)], st = e?.stand_id ?? (S.stand === 'all' ? S.cal.stands[0].id : S.stand);
   const from = e ? e.start : `${S.day}T${x.from}`, to = e ? e.end : `${S.day}T${hm(Math.min(mins(x.from) + 120, mins(x.to)))}`;
   open(h`<form class="col" data-form="event" data-id="${e?.id}"><h2>${e ? 'Termin bearbeiten' : 'Neuer Termin'}</h2><label>Titel<input name="title" required maxlength="200" value="${e?.title}"></label>
-  <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label>
+  <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
   ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
   <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
@@ -401,7 +414,7 @@ A.event = d => {
 A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await done(); };
 F.event = async f => {
   const d = formData(f), id = f.dataset.id;
-  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = `${isoDate(d.sd)}T${d.st}`; d.end = `${isoDate(d.ed)}T${d.et}`; if (d.until) d.until = isoDate(d.until);
+  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.persons = +d.persons || 0; d.start = `${isoDate(d.sd)}T${d.st}`; d.end = `${isoDate(d.ed)}T${d.et}`; if (d.until) d.until = isoDate(d.until);
   try { await api(id ? 'PUT' : 'POST', id ? 'events/' + id : 'events', { ...d, force: f.dataset.force === '1' }); } catch (e) {
     if (!e.data?.conflicts) throw e;
     $('button.p', f).textContent = 'Trotzdem speichern'; f.dataset.force = '1';
@@ -412,13 +425,13 @@ F.event = async f => {
 };
 
 const requestHead = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}${r.persons > 0 && ` · ${people(r.persons)}`}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
-const requestInfo = r => h`${requestHead(r)}${r.day_groups > 0 && h`<p>An diesem Tag schon angemeldet: ${groups(r.day_groups, r.day_persons)}</p>`}${r.day_status === 'closed' && h`<p class="err">An diesem Tag ist der Stand geschlossen.</p>`}${r.day_status === 'full' && h`<p class="err">Dieser Tag ist ausgebucht.</p>`}${r.conflicts.length > 0 && h`<p class="${r.whole ? 'mut' : 'err'}">${r.whole ? 'Termine an diesem Tag' : 'Überschneidet sich mit'}: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div>`;
+const requestInfo = r => h`${requestHead(r)}${r.day_groups > 0 && h`<p>An diesem Tag schon angemeldet: ${groups(r.day_groups, r.day_persons)}</p>`}${r.objections.map(t => h`<p class="err">${t}</p>`)}${r.day_status === 'full' && h`<p class="err">Dieser Tag ist ausgebucht.</p>`}${r.conflicts.length > 0 && h`<p class="${r.whole ? 'mut' : 'err'}">${r.whole ? 'Termine an diesem Tag' : 'Überschneidet sich mit'}: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div>`;
 V.anfragen = async () => {
   const seq = S.seq, l = (await api('GET', 'requests')).requests; if (seq !== S.seq) return;
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
-  const info = requestHead;
+  const info = requestHead; S.done = done;
   page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${requestInfo(r)}</div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
-  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<div class="row"><b>${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}</b><button class="b o s" data-do="delRequest" data-id="${r.id}">Kontaktdaten löschen</button></div></div>`)}`}</div>`);
+  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<div class="row"><b>${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}</b><button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
 };
 A.decide = async d => {
   leave();
@@ -426,13 +439,24 @@ A.decide = async d => {
   let r; if (!await forced(async force => { r = await api('POST', `requests/${d.id}/${d.a}`, { force }); })) return;
   toast((d.a === 'confirm' ? 'Bestätigt und eingetragen.' : 'Abgelehnt.') + (r.mail ? ' E-Mail wird gesendet.' : ' Es ist kein E-Mail-Versand eingerichtet.')); await done();
 };
-A.delRequest = async d => { if (await ask('Kontaktdaten löschen?', 'Die Anfrage wird entfernt. Ein bestätigter Termin bleibt im Kalender.', 'Löschen')) { await api('DELETE', 'requests/' + d.id); await V.anfragen(); } };
+A.delRequest = async d => {
+  const r = S.done.find(x => x.id === +d.id), e = r.event; let cancel = false;
+  const text = e ? h`Die Kontaktdaten von ${r.name} und dieser Termin werden gelöscht, auch auf den verbundenen Handys:\n\n${e.stand}\n${range(e)}`
+    : r.unclear ? 'Die Anfrage wird entfernt. Der Termin lässt sich nicht eindeutig zuordnen und bleibt im Kalender. Bitte lösche ihn dort bei Bedarf selbst.' : 'Die Anfrage wird entfernt. Im Kalender gibt es dazu keinen Termin.';
+  const box = e?.upcoming && h`<label class="chk"><input type="checkbox" id="cancel">Absage per E-Mail senden</label>`;
+  const wait = ask(e ? 'Kontakt und Termin löschen?' : 'Kontaktdaten löschen?', text, 'Löschen', box);
+  $('#cancel')?.addEventListener('change', x => { cancel = x.target.checked; });
+  if (!await wait) return;
+  const o = await api('DELETE', 'requests/' + d.id, { event: !!e, cancel });
+  toast((o.event ? 'Kontakt und Termin gelöscht.' : 'Kontaktdaten gelöscht.') + (cancel ? o.mail ? ' Die Absage wird gesendet.' : ' Es wurde keine Absage gesendet, der E-Mail-Versand ist nicht eingerichtet.' : ''));
+  await V.anfragen();
+};
 
 V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
   const act = d.stands.filter(s => s.active); S.hours = d.hours;
-  page(h`<div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten.</p></div><form class="col" data-form="stands"><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Stände speichern</button><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
+  page(h`<div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als ausgebucht. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands"><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Stände speichern</button><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
   <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: buchbare Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}>${s.name}</label>`)}</div>`}</div>`)}</div>
   <div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, d.hours.findIndex(x => x.open))}"></button></div>
   <label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
@@ -443,13 +467,13 @@ function copyLabel(i) { const b = $('[data-do=copyHours]'); if (i !== undefined)
 A.copyHours = (d, b) => { const e = b.form.elements, i = d.i; WDL.forEach((_, n) => { e['f' + n].value = e['f' + i].value; e['t' + n].value = e['t' + i].value; }); toast('Übernommen. Bitte noch speichern.'); };
 document.addEventListener('focusin', e => { const m = e.target.name?.match(/^[oft](\d)$/); if (m && $('[data-do=copyHours]')) copyLabel(+m[1]); });
 function drawStands() {
-  $('#stands').innerHTML = h`${S.list.map((s, i) => h`<div class="sr"><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="-1" aria-label="Nach oben" ${raw(i ? '' : 'disabled')}>${icon('up')}</button><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="1" aria-label="Nach unten" ${raw(i < S.list.length - 1 ? '' : 'disabled')}>${icon('down')}</button><input data-name="${i}" value="${s.name}" required maxlength="60" aria-label="Name"><label class="chk"><input type="checkbox" data-act="${i}" ${raw(s.active ? 'checked' : '')}>Aktiv</label><button type="button" class="ic red" data-do="rmStand" data-i="${i}" aria-label="${s.name} löschen" title="Löschen">${icon('trash')}</button></div>`)}`;
+  $('#stands').innerHTML = h`${S.list.map((s, i) => h`<div class="sr"><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="-1" aria-label="Nach oben" ${raw(i ? '' : 'disabled')}>${icon('up')}</button><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="1" aria-label="Nach unten" ${raw(i < S.list.length - 1 ? '' : 'disabled')}>${icon('down')}</button><input data-name="${i}" value="${s.name}" required maxlength="60" aria-label="Name"><label class="chk"><input type="checkbox" data-act="${i}" ${raw(s.active ? 'checked' : '')}>Aktiv</label><button type="button" class="ic red" data-do="rmStand" data-i="${i}" aria-label="${s.name} löschen" title="Löschen">${icon('trash')}</button><label class="cap">Plätze pro Tag (Personen)<input type="number" inputmode="numeric" data-cap="${i}" min="0" max="9999" step="1" value="${s.capacity || ''}" placeholder="–"></label></div>`)}`;
 }
-const readStands = () => { $$('[data-name]').forEach(e => { S.list[e.dataset.name].name = e.value; }); $$('[data-act]').forEach(e => { S.list[e.dataset.act].active = e.checked; }); };
-A.addStand = () => { readStands(); let n = S.list.length + 1; while (S.list.some(s => s.name === 'Stand ' + n)) n++; S.list.push({ name: 'Stand ' + n, active: true }); drawStands(); };
+const readStands = () => { $$('[data-name]').forEach(e => { S.list[e.dataset.name].name = e.value; }); $$('[data-act]').forEach(e => { S.list[e.dataset.act].active = e.checked; }); $$('[data-cap]').forEach(e => { S.list[e.dataset.cap].capacity = +e.value || 0; }); };
+A.addStand = () => { readStands(); let n = S.list.length + 1; while (S.list.some(s => s.name === 'Stand ' + n)) n++; S.list.push({ name: 'Stand ' + n, active: true, capacity: 0 }); drawStands(); };
 A.moveStand = d => { readStands(); const [x] = S.list.splice(+d.i, 1); S.list.splice(+d.i + +d.n, 0, x); drawStands(); };
 A.rmStand = async d => { readStands(); const s = S.list[d.i]; if (s.id && s.events && !await ask(`${s.name} löschen?`, `Mit dem Speichern werden auch ${s.events} Termine und alle Anfragen dieses Standes gelöscht. Zum Ausblenden genügt es, den Haken bei „Aktiv“ zu entfernen.`, 'Zum Löschen vormerken')) return; if (s.id) S.gone.push(s.id); S.list.splice(+d.i, 1); drawStands(); };
-F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands: S.list.map(({ id, name, active }) => ({ id, name, active })), confirm_delete: S.gone }); toast('Stände gespeichert'); await V.staende(); };
+F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands: S.list.map(({ id, name, active, capacity }) => ({ id, name, active, capacity })), confirm_delete: S.gone }); toast('Stände gespeichert'); await V.staende(); };
 F.booking = async f => {
   const d = formData(f), bad = WDL.find((_, i) => d['f' + i] >= d['t' + i]);
   if (bad) throw new ApiError({ error: `${bad}: Das Ende muss nach dem Beginn liegen.` }, 400);
@@ -537,10 +561,10 @@ V.system = async () => {
   <section class="col"><h3>Backup</h3>${d.backup_error && h`<p class="err">Das letzte automatische Backup ist fehlgeschlagen (${d.backup_error}).</p>`}${!d.backup_password && h`<p class="note">Lege ein Backup-Passwort fest. Ohne dieses Passwort lassen sich Backups nur auf diesem Server wieder einspielen.</p>`}
   <form class="col" data-form="backup"><div class="two"><label>Täglich um${timeIn('time', d.backup_time)}</label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><label>${d.backup_password ? 'Neues Backup-Passwort (leer lassen, um es zu behalten)' : 'Backup-Passwort'}${pw(`type="password" name="password" minlength="10" autocomplete="new-password"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
   <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic red" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen" title="Löschen">${icon('trash')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
-  <section class="col"><div><h3>Farben im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an.</p></div><form class="col" data-form="colors"><div class="clr"><span></span><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`<span>${NAMES[k]}</span>${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${(S.cfg.colors || STD)[m][k]}" aria-label="${NAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
-  <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
-  <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen an alle ${d.users.length} Benutzer und an die weiteren Empfänger.</p></div>${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
-  <form class="col" data-form="mail"><label>Weitere Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
+  <section class="col"><div><h3>Farben im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an.</p></div><form class="col" data-form="colors"><div class="clr"><span></span><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`<span>${CNAMES[k]}</span>${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
+  <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}${[8, 9, 10, 11].map(n => h`<div class="d closed"><u class="vac ${n === 8 && 's'} ${n === 11 && 'e'}"></u><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
+  <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
+  <form class="col" data-form="mail"><label>Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy"><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
 };
 const readColors = () => { const c = { light: {}, dark: {} }; $$('[data-c]').forEach(e => { const [m, k] = e.dataset.c.split('.'); c[m][k] = e.value; }); return c; };

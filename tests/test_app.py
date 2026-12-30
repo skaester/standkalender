@@ -79,7 +79,9 @@ def test_public_shows_only_status():
 def test_status_rules():
     a, day = user(), monday()
     assert pub(day) == "free"
-    a.api("POST", "events", ev(day, "09:00", "19:00"))
+    a.api("POST", "events", ev(day, "09:00", "19:00", persons=8))
+    assert pub(day) == "partial"  # Stunden zählen nicht, nur Personen
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": 8}]})
     assert pub(day) == "full"
     a.api("PUT", "day", {"date": str(day), "stands": [1], "status": "free"})
     assert pub(day) == "free"
@@ -117,7 +119,7 @@ def test_request_flow_and_recipients(monkeypatch):
                                 "notify": ["Extra@example.org", "admin@example.org"]})
     C().api("POST", "public/requests", req(day))
     mails = db.all("SELECT * FROM outbox")
-    assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org", "zwei@example.org"]
+    assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org"]
     assert not any(x in m["body"] + m["html"] for m in mails for x in ("Max", "max@", "5550142"))
     a.api("POST", "events", ev(day, "11:00", "13:00"))
     r = a.api("GET", "requests")["requests"][0]
@@ -131,7 +133,7 @@ def test_request_flow_and_recipients(monkeypatch):
     sent = []
     monkeypatch.setattr(jobs, "deliver", lambda *x: sent.append(x))
     jobs.send_mails()
-    assert len(sent) == 4 and not db.all("SELECT * FROM outbox")
+    assert len(sent) == 3 and not db.all("SELECT * FROM outbox")
     # Das SMTP-Passwort verlässt den Server nicht und wandert nicht zu einem anderen Host.
     assert a.api("GET", "admin/system")["smtp"]["password"] == ""
     a.api("PUT", "admin/mail", {"host": "evil.example.org", "port": 587, "security": "starttls", "user": "u",
@@ -306,7 +308,7 @@ def test_migration_from_first_version():
 
 def mail_setup():
     db.put("smtp", db.get("smtp") | {"host": "smtp.example.org", "sender": "s@example.org"})
-    db.put("notify", ["extra@example.org"])
+    db.put("notify", ["admin@example.org", "extra@example.org"])
 
 
 def tokens():
@@ -319,7 +321,7 @@ def test_decide_from_mail():
     mail_setup()
     C().api("POST", "public/requests", req(day, name="Max <Muster>"))
     t = tokens()
-    assert t["extra@example.org"] == [] and "/anfrage" not in str(db.one("SELECT * FROM outbox WHERE rcpt='extra@example.org'"))
+    assert len(t["extra@example.org"]) == 1 and t["extra@example.org"] != t["admin@example.org"]
     tok = t["admin@example.org"][0]
     m = db.one("SELECT * FROM outbox WHERE rcpt='admin@example.org'")
     assert tok in m["html"] and "Bestätigen" in m["html"]
@@ -347,8 +349,10 @@ def test_mail_link_bound_to_request_and_user():
     mail_setup()
     C().api("POST", "public/requests", req(day))
     t = {k: v[0] for k, v in tokens().items() if v}
-    a.api("DELETE", "admin/users/2")
-    C().api("POST", "decision", {"token": t["b@example.org"]}, code=404)
+    assert "b@example.org" not in t  # Benutzerkonto allein genügt nicht
+    C().api("POST", "decision", {"token": t["extra@example.org"]})
+    db.put("notify", ["admin@example.org"])
+    C().api("POST", "decision", {"token": t["extra@example.org"]}, code=404)
     a.api("DELETE", "requests/1")
     C().api("POST", "public/requests", req(day, email="andere@example.org"))
     assert db.one("SELECT id FROM requests")["id"] == 1  # Nummer neu vergeben, alter Link gilt trotzdem nicht
@@ -371,7 +375,7 @@ def test_mail_has_both_formats(monkeypatch):
     jobs.send_mails()
     kinds = {m["To"]: [p.get_content_type() for p in m.walk()] for m in sent}
     assert kinds == {"admin@example.org": ["multipart/alternative", "text/plain", "text/html"],
-                     "extra@example.org": ["text/plain"]}
+                     "extra@example.org": ["multipart/alternative", "text/plain", "text/html"]}
 
 
 def close(a, first, last, **kw):
@@ -390,7 +394,7 @@ def test_whole_day_signups():
     for r in rows:
         a.api("POST", f"requests/{r['id']}/confirm", {})
     info = events.days([1], day, 1)[1][day.isoformat()]
-    assert (info["status"], info["groups"], info["persons"], info["booked"]) == ("partial", 2, 12, 120)
+    assert (info["status"], info["groups"], info["persons"], info["used"]) == ("partial", 2, 12, 12)
     a.api("POST", "events", ev(day, "13:00", "14:00"))  # auch umgekehrt keine Überschneidung
     C().api("POST", "public/requests", req(day))  # weitere Gruppen bleiben möglich
 
@@ -439,10 +443,10 @@ def test_closure_single_stand_and_exception():
 
 def test_colors():
     a = user()
-    c = {m: {"free": "#112233", "partial": "#445566", "full": "#778899"} for m in ("light", "dark")}
+    c = {m: {"free": "#112233", "partial": "#445566", "full": "#778899", "vacation": "#aabbcc"} for m in ("light", "dark")}
     a.api("PUT", "admin/colors", {"colors": c})
     assert C().api("GET", "public/config")["colors"] == c
-    for bad in ({}, "x", c | {"dark": {}}, c | {"dark": {"free": "red;}", "partial": "#445566", "full": "#778899"}}):
+    for bad in ({}, "x", c | {"dark": {}}, c | {"dark": {"free": "red;}", "partial": "#445566", "full": "#778899", "vacation": "#aabbcc"}}):
         a.api("PUT", "admin/colors", {"colors": bad}, code=400)
     user("u@example.org", "user").api("PUT", "admin/colors", {"colors": None}, code=403)
     a.api("PUT", "admin/colors", {"colors": None})
@@ -462,3 +466,87 @@ def test_stands_per_weekday():
     a.api("PUT", "admin/booking", {"org": "V", "max_days": 100, "hours": [h | {"off": [{}]} for h in hours]}, code=400)
     a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Eins", "active": True}], "confirm_delete": [sid]})
     assert db.get("hours")[0]["off"] == []
+
+
+def test_delete_contact_with_event():
+    a, day = user(), monday()
+    mail_setup()
+    for mail in ("eins@example.org", "zwei@example.org", "drei@example.org"):
+        C().api("POST", "public/requests", req(day, email=mail))  # gleicher Name, gleicher Tag
+    for i in (1, 2, 3):
+        a.api("POST", f"requests/{i}/confirm", {})
+    a.api("POST", "events", ev(day, title="Max Muster"))
+    db.run("DELETE FROM outbox")
+    r = next(r for r in a.api("GET", "requests")["requests"] if r["id"] == 2)
+    assert r["event"]["upcoming"] and not r["unclear"]
+    uid = db.one("SELECT event_uid u FROM requests WHERE id=2")["u"]
+    assert a.api("DELETE", "requests/2", {"event": True, "cancel": True}) == {"ok": True, "event": True, "mail": True}
+    assert not db.one("SELECT * FROM events WHERE uid=?", uid) and len(db.all("SELECT * FROM events")) == 3
+    m = db.all("SELECT * FROM outbox")
+    assert [x["rcpt"] for x in m] == ["zwei@example.org"] and "absagen" in m[0]["body"]
+    a.api("DELETE", "requests/1", {"event": True, "cancel": False})
+    a.api("DELETE", "requests/3")  # ohne ausdrücklichen Wunsch bleibt der Termin
+    assert len(db.all("SELECT * FROM outbox")) == 1 and len(db.all("SELECT * FROM events")) == 2
+
+
+def test_delete_old_contact_only_if_unique():
+    a, day = user(), monday()
+    s, e = (dt.datetime.combine(day, dt.time(x)) for x in (10, 12))
+    for name, n in (("Anna", 1), ("Bert", 2)):
+        for _ in range(n):
+            events.create(1, name, "", s, e, external=1)
+        db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,created,status) VALUES(1,?,?,?,'a@example.org','1','x','confirmed')",
+               f"{day}T10:00", f"{day}T12:00", name)
+    rows = {r["name"]: r for r in a.api("GET", "requests")["requests"]}
+    assert rows["Anna"]["event"] and rows["Bert"]["event"] is None and rows["Bert"]["unclear"]
+    assert a.api("DELETE", "requests/1", {"event": True})["event"]
+    assert not a.api("DELETE", "requests/2", {"event": True})["event"]
+    assert [x["title"] for x in db.all("SELECT * FROM events")] == ["Bert", "Bert"]
+
+
+def test_no_recipients_no_mail():
+    user()
+    mail_setup()
+    db.put("notify", [])
+    C().api("POST", "public/requests", req(monday()))
+    assert not db.all("SELECT * FROM outbox")
+
+
+def test_vacation_days_public():
+    a, day = user(), monday()
+    get = lambda: C().api("GET", f"public/month?stand=1&month={day:%Y-%m}")["vacation"]
+    c = close(a, day, day + dt.timedelta(days=1))
+    assert get() == []
+    a.api("PUT", f"closures/{c['id']}", {"first": f"{day}", "last": f"{day + dt.timedelta(days=1)}", "title": "Ferien", "public": True, "stands": None})
+    assert get() == [f"{day}", f"{day + dt.timedelta(days=1)}"]
+    db.run("INSERT INTO day_status VALUES(1,?,'free')", f"{day}")
+    assert get() == [f"{day + dt.timedelta(days=1)}"]
+    a.api("POST", "events", ev(day + dt.timedelta(days=1)))
+    x = events.days([1], day, 2)[1][f"{day + dt.timedelta(days=1)}"]
+    assert x["status"] == "closed" and x["events"] == 1
+
+
+def test_capacity():
+    a, day = user(), monday()
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": 10}]})
+    a.api("POST", "events", ev(day, persons=3))
+    for n in (4, 5):
+        C().api("POST", "public/requests", req(day, persons=n))
+    a.api("POST", "requests/1/confirm", {})
+    rows = {r["id"]: r for r in a.api("GET", "requests")["requests"]}
+    assert "12 Personen bei 10 Plätzen" in rows[2]["objections"][0]
+    assert pub(day) == "partial"
+    a.api("POST", "requests/2/confirm", {}, code=409)
+    a.api("POST", "requests/2/confirm", {"force": True})
+    assert pub(day) == "full"
+    C().api("POST", "public/requests", req(day), code=409)
+    e = db.one("SELECT * FROM events WHERE persons=5")
+    a.api("PUT", f"events/{e['id']}", {"stand": 1, "title": e["title"], "note": e["note"], "start": e["start"], "end": e["end"], "persons": 2})
+    e = db.one("SELECT * FROM events WHERE id=?", e["id"])
+    assert (e["persons"], e["note"], e["signup"]) == (2, "2 Personen", 1) and pub(day) == "partial"
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "B", "active": True}]})  # ohne Angabe unverändert
+    assert db.one("SELECT capacity c FROM stands")["c"] == 10
+    for bad in (-1, "x", 1.5, None):
+        a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "B", "active": True, "capacity": bad}]}, code=400)
+    a.api("POST", "events", ev(day, "13:00", "14:00", persons=-1), code=400)
+    assert "cap" not in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}")) and "capacity" not in str(C().api("GET", "public/config"))

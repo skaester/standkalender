@@ -361,7 +361,10 @@ def public_month():
     # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
     shut = [{k: c[k] for k in ("first", "last", "title")} for c in events.closures(first, first + dt.timedelta(days=count - 1))
             if c["public"] and (c["stands"] is None or s["id"] in c["stands"])]
-    return ok(month=month, closures=shut, days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
+    days = {d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()}
+    # Nur öffentliche Schließzeiten sind als Urlaub erkennbar, andere Tage sind einfach geschlossen.
+    vacation = [d for d, v in days.items() if v == "closed" and any(c["first"] <= d <= c["last"] for c in shut)]
+    return ok(month=month, closures=shut, days=days, vacation=vacation)
 
 
 @app.post("/api/public/requests")
@@ -400,18 +403,15 @@ def public_request():
 
 
 def notify_new(r, info, subject):
-    """Benutzer bekommen Knöpfe zum Entscheiden, weitere Empfänger nur die Information."""
-    users = {u["email"]: u["id"] for u in db.all("SELECT id, email FROM users")}
-    for rcpt in sorted(set(users) | set(db.get("notify"))):
+    """Alle eingetragenen Empfänger bekommen persönliche Knöpfe zum Entscheiden."""
+    for rcpt in db.get("notify"):
         text, html = f"Es gibt eine neue Terminanfrage.\n\n{info}\n\n", ""
         if not BASE_URL:
             text += "Details stehen im internen Bereich.\n"
-        elif rcpt in users:
-            link = f"{BASE_URL}/anfrage#{decision_token(r, users[rcpt])}"
+        else:
+            link = f"{BASE_URL}/anfrage#{decision_token(r, rcpt)}"
             text += f"Bestätigen oder ablehnen: {link}\n\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
             html = request_mail(info, link)
-        else:
-            text += f"Anfrage öffnen: {BASE_URL}/intern#anfragen\n"
         jobs.queue(rcpt, subject, text, html)
 
 
@@ -441,18 +441,18 @@ def fingerprint(r):
     return hashlib.sha256("|".join(str(r[k]) for k in ("id", "created", "start", "end", "email", "phone")).encode()).hexdigest()[:20]
 
 
-def decision_token(r, uid):
-    return signer().dumps([r["id"], uid, fingerprint(r)])
+def decision_token(r, rcpt):
+    return signer().dumps([r["id"], rcpt, fingerprint(r)])
 
 
 def by_token(token):
     gone = Err("Dieser Link ist nicht mehr gültig.", 404)
     try:
-        rid, uid, mark = signer().loads(token if isinstance(token, str) else "")
+        rid, rcpt, mark = signer().loads(token if isinstance(token, str) else "")
     except (BadData, ValueError, TypeError):
         raise gone from None
     r = db.one("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE r.id=?", rid)
-    if not r or fingerprint(r) != mark or not db.one("SELECT 1 FROM users WHERE id=? AND must_change=0", uid):
+    if not r or fingerprint(r) != mark or rcpt not in db.get("notify"):
         raise gone
     if r["end"] < events.now().strftime(events.FMT):
         raise Err("Dieser Termin liegt in der Vergangenheit.")
@@ -497,10 +497,20 @@ def day_of(r):
     return events.days([r["stand_id"]], dt.date.fromisoformat(day), 1)[r["stand_id"]][day]
 
 
+def objections(r):
+    """Was gegen eine Bestätigung spricht. Sie ist trotzdem möglich, aber nur nach Rückfrage."""
+    x, found = day_of(r), []
+    if x["status"] == "closed":
+        found.append("An diesem Tag ist der Stand geschlossen.")
+    if x["cap"] and x["used"] + r["persons"] > x["cap"]:
+        found.append(f"Mit dieser Anfrage wären es {x['used'] + r['persons']} Personen bei {x['cap']} Plätzen.")
+    return found
+
+
 def warning(r):
     """Hinweis vor dem Bestätigen, ohne Angaben zu anderen Terminen."""
-    if day_of(r)["status"] == "closed":
-        return "An diesem Tag ist der Stand geschlossen."
+    if objections(r):
+        return " ".join(objections(r))
     if not r["whole"] and events_at(r["stand_id"], *req_span(r)):
         return "Zu dieser Zeit gibt es auf dem Stand schon einen Termin."
     return ""
@@ -670,6 +680,7 @@ def add_event():
     s = stand(d.get("stand"))
     start, end = span(d)
     title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
+    persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else 0
     repeat, until = d.get("repeat") or None, None
     if repeat:
         repeat, until = number(d, "repeat", 1, 4, "Wiederholung"), date(d.get("until"))
@@ -682,7 +693,7 @@ def add_event():
             if not repeat:
                 break
             at = tuple(x + dt.timedelta(weeks=repeat) for x in at)
-        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until))
+        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons))
 
 
 @app.put("/api/events/<int:eid>")
@@ -697,7 +708,11 @@ def edit_event(eid):
     with db.tx():
         if not e["signup"]:
             clash(s["id"], start, end, d.get("force"), skip=eid)
+        persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else e["persons"]
+        if e["persons"] and persons and note == people(e["persons"]):
+            note = people(persons)  # Notiz aus der Anfrage, sie steht auch auf den Handys
         cal = events.build(title, note, start, end, old=e["ical"])
+        db.run("UPDATE events SET persons=? WHERE id=?", persons, eid)
         if s["id"] != e["stand_id"]:
             db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
         events.save(s["id"], e["href"], cal)
@@ -738,10 +753,14 @@ def request_rows(where, *args):
     rows = db.all(f"SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE {where} "
                   "ORDER BY r.status<>'open', r.start", *args)
     for r in rows:
+        if r["status"] == "confirmed":
+            e, r["unclear"] = event_of(r)
+            r["event"] = e and {"start": e["start"], "end": e["end"], "stand": e["stand"], "upcoming": upcoming(e)}
         if r["status"] == "open":
             at, info = req_span(r), day_of(r)
             r["start"], r["end"] = (x.strftime(events.FMT) for x in at)
             r["conflicts"] = [{k: e[k] for k in ("title", "start", "end")} for e in events_at(r["stand_id"], *at)]
+            r["objections"] = objections(r)
             r |= {"day_status": info["status"], "day_groups": info["groups"], "day_persons": info["persons"]}
     return rows
 
@@ -761,13 +780,14 @@ def settle(rid, action, force):
             raise Err("Diese Anfrage wurde schon bearbeitet.", 409)
         start, end = req_span(r)
         if action == "confirm":
-            if day_of(r)["status"] == "closed" and force is not True:
-                raise Err("An diesem Tag ist der Stand geschlossen.", 409, conflicts=[])
+            if objections(r) and force is not True:
+                raise Err(" ".join(objections(r)), 409, conflicts=[])
             if not r["whole"]:
                 clash(r["stand_id"], start, end, force)
             # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
-            events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
-                          signup=r["whole"], persons=r["persons"])
+            eid = events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1,
+                                signup=r["whole"], persons=r["persons"])
+            db.run("UPDATE requests SET event_uid=(SELECT uid FROM events WHERE id=?) WHERE id=?", eid, rid)
         db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
                events.now().strftime(events.FMT), rid)
     org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"], r["whole"])
@@ -783,9 +803,41 @@ def settle(rid, action, force):
 @app.delete("/api/requests/<int:rid>")
 @need()
 def del_request(rid):
-    fetch("requests", rid)
-    db.run("DELETE FROM requests WHERE id=?", rid)
-    return ok()
+    """Löscht die Kontaktdaten und auf Wunsch den dazugehörigen Termin, dann auch mit Absage per E-Mail."""
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    with db.tx():
+        r = fetch("requests", rid)
+        e = event_of(r)[0] if d.get("event") is True and r["status"] == "confirmed" else None
+        if e:
+            db.run("DELETE FROM events WHERE id=?", e["id"])
+        db.run("DELETE FROM requests WHERE id=?", rid)
+    mail = bool(e and d.get("cancel") is True and upcoming(e) and db.get("smtp")["host"])
+    if mail:
+        start, end = (dt.datetime.fromisoformat(e[k]) for k in ("start", "end"))
+        info = when({"name": e["stand"]}, start, end, r["persons"], e["signup"])
+        jobs.queue(r["email"], f"Termin abgesagt: {start:%d.%m.%Y}",
+                   f"Guten Tag {r['name']},\n\nleider müssen wir deinen bestätigten Termin absagen.\n\n{info}\n\n{db.get('org')}\n")
+    return ok(event=bool(e), mail=mail)
+
+
+def upcoming(e):
+    return e["end"] > events.now().strftime(events.FMT)
+
+
+def event_of(r):
+    """Termin einer bestätigten Anfrage: (Termin oder None, ob die Zuordnung unklar ist)."""
+    sql = "SELECT e.*, s.name stand FROM events e JOIN stands s ON s.id=e.stand_id WHERE e.external=1 AND "
+    if r["event_uid"]:
+        return db.one(sql + "e.uid=?", r["event_uid"]), False
+    # Ältere Anfragen kennen ihren Termin nicht. Er zählt nur, wenn Stand, Tag und Name eindeutig passen.
+    found = db.all(sql + "e.stand_id=? AND e.title=? AND substr(e.start,1,10)=? "
+                   "AND e.uid NOT IN (SELECT event_uid FROM requests)", r["stand_id"], r["name"], r["start"][:10])
+    twins = db.one("SELECT count(*) n FROM requests WHERE status='confirmed' AND event_uid='' AND stand_id=? AND name=? "
+                   "AND substr(start,1,10)=?", r["stand_id"], r["name"], r["start"][:10])["n"]
+    if len(found) == 1 and twins == 1:
+        return found[0], False
+    return None, bool(found)
 
 
 # --- Schließzeiten ---------------------------------------------------------------------------------------------------
@@ -901,6 +953,7 @@ def save_stands():
     names = [text(r, "name", "Name des Standes", 60) for r in rows]
     if len(set(names)) != len(names):
         raise Err("Jeder Stand braucht einen eigenen Namen.")
+    caps = [number(r, "capacity", 0, 9999, "Plätze") if "capacity" in r else None for r in rows]
     with db.tx():
         gone = {s["id"] for s in db.all("SELECT id FROM stands")} - {r.get("id") for r in rows}
         if gone - set(body().get("confirm_delete") or []):
@@ -915,12 +968,13 @@ def save_stands():
                     db.run("DELETE FROM closures WHERE id=?", c["id"])
         # Nummern können neu vergeben werden, deshalb gelöschte Stände auch bei den Wochentagen austragen.
         db.put("hours", [h | {"off": [i for i in h.get("off", ()) if i not in gone]} for h in db.get("hours")])
-        for i, (r, n) in enumerate(zip(rows, names)):
+        for i, (r, n, cap) in enumerate(zip(rows, names, caps)):
             if r.get("id") is None:
-                db.run("INSERT INTO stands(name, position, active) VALUES(?,?,?)", n, i, int(bool(r.get("active"))))
+                db.run("INSERT INTO stands(name, position, active, capacity) VALUES(?,?,?,?)", n, i, int(bool(r.get("active"))), cap or 0)
             else:
                 stand(r["id"])
-                db.run("UPDATE stands SET name=?, position=?, active=? WHERE id=?", n, i, int(bool(r.get("active"))), r["id"])
+                db.run("UPDATE stands SET name=?, position=?, active=?, capacity=coalesce(?, capacity) WHERE id=?", n, i,
+                       int(bool(r.get("active"))), cap, r["id"])
     return ok()
 
 
@@ -1066,7 +1120,7 @@ def save_colors():
     c = body().get("colors")
     if c is not None:
         try:
-            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full")} for m in ("light", "dark")}
+            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation")} for m in ("light", "dark")}
             assert all(re.fullmatch(r"#[0-9a-f]{6}", v) for m in c.values() for v in m.values())
         except (AssertionError, AttributeError, KeyError, TypeError):
             raise Err("Ungültige Farbe.") from None

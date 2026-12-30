@@ -4,10 +4,10 @@ Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Lä
 
 - **Öffentlicher Bereich** zeigt je Stand nur „Frei“, „Teilweise belegt“, „Ausgebucht“ oder „Geschlossen“. Freie und teilweise belegte Tage können angefragt werden.
 - **Interner Bereich** (`/intern`): Termine und Serien, Auslastung, Anfragen, Tagesstatus, Benutzer
-- Beliebig viele Stände, buchbare Wochentage je Stand, Schießzeiten, Schließzeiten (Urlaub) und Kalenderfarben einstellbar
+- Beliebig viele Stände mit eigener Platzzahl, buchbare Wochentage je Stand, Schießzeiten, Schließzeiten (Urlaub) und Kalenderfarben einstellbar
 - Eine Anfrage gilt für die ganze Schießzeit des Tages, mehrere Gruppen am selben Tag sind möglich
 - 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche
-- E-Mail bei neuen Anfragen an alle Benutzer und weitere Adressen
+- E-Mail bei neuen Anfragen an beliebig viele Empfänger
 - Abgleich mit iPhone und Android in beide Richtungen (CalDAV)
 - Helles, dunkles und System-Design
 
@@ -63,7 +63,7 @@ Täglich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der W
 ## Datenschutz
 
 - Kontaktdaten sind nur intern sichtbar und werden nach einstellbaren Fristen gelöscht. Backups enthalten sie bis zu ihrer eigenen Löschung.
-- Benachrichtigungen enthalten keine Kontaktdaten. Benutzer können Anfragen über persönliche Knöpfe in der E-Mail ohne Anmeldung bestätigen oder ablehnen. Der Link gilt nur für diese eine Anfrage und zeigt keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangen nur Name und Personenzahl.
+- Benachrichtigungen enthalten keine Kontaktdaten. Alle eingetragenen Empfänger können Anfragen über persönliche Knöpfe in der E-Mail ohne Anmeldung bestätigen oder ablehnen. Trage deshalb nur persönliche Adressen ein. Der Link gilt nur für diese eine Anfrage und zeigt keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangen nur Name und Personenzahl.
 - Kein Tracking, keine externen Schriften oder Dienste, keine gespeicherten IP-Adressen in der Anwendung.
 - Passwörter sind mit Argon2 gehasht. Jedes Handy hat ein eigenes, sperrbares Passwort.
 

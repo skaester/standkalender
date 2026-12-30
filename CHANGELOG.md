@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.3.0
+- Die Belegung richtet sich nach Personen statt nach Stunden, die Plätze pro Tag sind je Stand einstellbar. Sind alle Plätze belegt, erscheint der Tag als ausgebucht.
+- E-Mails zu neuen Anfragen gehen nur noch an die eingetragenen Empfänger, alle mit Knöpfen zum Bestätigen und Ablehnen
+- Kontakt löschen entfernt auf Nachfrage auch den Termin, auf Wunsch mit Absage per E-Mail
+- Der Kalender zeigt Termine an geschlossenen Tagen und offene Anfragen direkt im Tagesfeld
+- Urlaub als schmaler Balken im Kalender, Farbe einstellbar
+
 ## 1.2.0
 - Öffentliche Anfragen gelten für die ganze Schießzeit, eine Uhrzeit ist nicht mehr wählbar. Mehrere Gruppen am selben Tag sind möglich, intern steht die Summe der Personen.
 - Neuer Tab „Urlaub“ für Schließzeiten, auf Wunsch mit öffentlicher Bezeichnung
