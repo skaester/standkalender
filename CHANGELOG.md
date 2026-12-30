@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.0.2
+- Datum immer im Format TT.MM.JJJJ, mit Kalenderauswahl
+- Größerer Kalender im öffentlichen und internen Bereich
+
 ## 1.0.1
 - Uhrzeiten werden immer im 24-Stunden-Format angezeigt, unabhängig von der Browsersprache
 - Kurzformen wie 9 oder 1830 werden ergänzt

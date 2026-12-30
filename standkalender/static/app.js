@@ -90,10 +90,29 @@ function fixTime(e) {
   const m = e.value.trim().match(/^(\d{1,2})(?:[:.,h ]?(\d{2}))?$/);
   if (m) e.value = `${m[1].padStart(2, '0')}:${m[2] || '00'}`;
 }
+/* Datumsfeld TT.MM.JJJJ. Das unsichtbare native Feld liefert nur die Kalenderauswahl. */
+const de = s => s.split('-').reverse().join('.');
+const isoDate = v => {
+  const m = v.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/); if (!m) return '';
+  const s = `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, d = new Date(s + 'T00:00Z');
+  return !isNaN(d) && iso(d) === s ? s : '';
+};
+const dateIn = (name, v, label) => h`<span class="df"><input name="${name}" value="${de(v)}" data-date required maxlength="10" autocomplete="off" placeholder="TT.MM.JJJJ" aria-label="${label}"><input type="date" tabindex="-1" aria-hidden="true" value="${v}"><button type="button" class="ic" data-do="pickDate" aria-label="${label} im Kalender wählen">${icon('cal')}</button></span>`;
+A.pickDate = (_, b) => { const n = $('[type=date]', b.parentNode); try { n.showPicker(); } catch { $('[data-date]', b.parentNode).focus(); } };
+function fixDate(e) {
+  const s = isoDate(e.value); if (s) { e.value = de(s); e.nextElementSibling.value = s; }
+  e.setCustomValidity(s || !e.value ? '' : 'Bitte ein gültiges Datum eingeben, z. B. 05.02.2027');
+}
 document.addEventListener('change', e => {
-  if (e.target.matches?.('[data-time]')) fixTime(e.target);
-  if (e.target.name === 'sd') { const ed = e.target.form.elements.ed; if (ed.value < e.target.value) ed.value = e.target.value; }
+  let t = e.target;
+  if (t.matches?.('[data-time]')) fixTime(t);
+  if (t.matches?.('.df [type=date]') && t.value) { t = t.previousElementSibling; t.value = de(e.target.value); t.dispatchEvent(new Event('input', { bubbles: true })); }
+  if (t.matches?.('[data-date]')) {
+    fixDate(t);
+    if (t.name === 'sd') { const ed = t.form.elements.ed; if (isoDate(t.value) && isoDate(ed.value) < isoDate(t.value)) { ed.value = t.value; fixDate(ed); } }
+  }
 });
+document.addEventListener('input', e => { if (e.target.matches?.('[data-date]')) e.target.setCustomValidity(''); });
 const val = (f, n) => f.elements[n]?.value ?? '';
 
 function open(content, wide) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML = content; if (!dlg.open) dlg.showModal(); }
@@ -255,7 +274,7 @@ function dayPanel() {
     <div>${evs.length ? evs.map(e => h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}"><span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i></i><span><b>${e.title}</b>${!!(e.note || e.recurring) && h`<br><small class="mut">${[e.recurring && 'Serie', e.note].filter(Boolean).join(' · ')}</small>`}</span></button>`) : h`<p class="mut">Keine Termine</p>`}</div></section>`;
   })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`;
 }
-A.day = d => { if (d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); S.day = d.d; return V.kalender(); } S.day = d.d; drawCalendar(); if (innerWidth < 1151) $('#day').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+A.day = d => { if (d.d.slice(0, 7) !== S.month) { S.month = d.d.slice(0, 7); S.day = d.d; return V.kalender(); } S.day = d.d; drawCalendar(); if (innerWidth < 1281) $('#day').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 const CHG = {
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
@@ -267,8 +286,8 @@ function eventForm(e) {
   const from = e ? e.start : `${S.day}T${x.from}`, to = e ? e.end : `${S.day}T${hm(Math.min(mins(x.from) + 120, mins(x.to)))}`;
   open(h`<form class="col" data-form="event" data-id="${e?.id}"><h2>${e ? 'Termin bearbeiten' : 'Neuer Termin'}</h2><label>Titel<input name="title" required maxlength="200" value="${e?.title}"></label>
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label>
-  ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}<input type="date" name="${k}d" required value="${v.slice(0, 10)}"></label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
-  ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich<input type="date" name="until" value="${add(S.day, 84)}"></label></div>`}
+  ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
+  ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
   <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="close">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
 A.newEvent = () => eventForm();
@@ -280,7 +299,7 @@ A.event = d => {
 A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await V.kalender(); };
 F.event = async f => {
   const d = formData(f), id = f.dataset.id;
-  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = `${d.sd}T${d.st}`; d.end = `${d.ed}T${d.et}`;
+  d.stand = +d.stand; d.repeat = +d.repeat || 0; d.start = `${isoDate(d.sd)}T${d.st}`; d.end = `${isoDate(d.ed)}T${d.et}`; if (d.until) d.until = isoDate(d.until);
   try { await api(id ? 'PUT' : 'POST', id ? 'events/' + id : 'events', { ...d, force: f.dataset.force === '1' }); } catch (e) {
     if (!e.data?.conflicts) throw e;
     $('button.p', f).textContent = 'Trotzdem speichern'; f.dataset.force = '1';
