@@ -993,3 +993,32 @@ def test_manual_status_and_event_owner():
     C().api("PUT", "events/1/owner", {"by": 1}, code=401)
     a.api("DELETE", "admin/users/2")
     assert info()["by"] is None and info()["manual"] == "full"
+
+
+def test_only_released_stands():
+    a, day = user(), monday()
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": 6}, {"name": "B", "active": True, "capacity": 6}]})
+    st = lambda s, ids, code=200, **kw: a.api("PUT", "day", {"date": str(day), "status": s, "stands": ids} | kw, code=code)
+    note = lambda n, sid=2, code=200, **kw: a.api("PUT", "note", {"date": str(day), "stands": [sid], "note": n} | kw, code=code)
+    st("partial", [2], persons=3)
+    note("Alt")
+    full = db.get("hours")
+    db.put("hours", [h | {"off": [2]} if i == 0 else h | {"open": i != 2} for i, h in enumerate(full)])
+    info = lambda: a.api("GET", f"calendar?month={day:%Y-%m}")["days"]["2"][str(day)]
+    assert (info()["status"], info()["manual"], info()["used"], info()["by"]) == ("closed", None, 0, None) and pub(day, 2) == "closed"
+    st("free", [2], 400)
+    assert st("free", [1, 2])["count"] == 1 and pub(day) == "free" and pub(day, 2) == "closed"
+    C().api("POST", "public/requests", req(day, stand=2), code=409)
+    # Mehrere Tage: Montag und Mittwoch sind für B nicht freigegeben, Dienstag schon
+    days = [str(day + dt.timedelta(days=i)) for i in range(3)]
+    assert st("full", [2], dates=days)["count"] == 1 and pub(days[1], 2) == "full" and pub(days[2]) == "closed"
+    st("free", [1, 2], 400, dates=[days[2]])
+    assert note("Neu", append=True, dates=days)["count"] == 1
+    note("Neu", append=True, code=400)
+    note("Geändert", old="Alt")  # vorhandene bleiben änderbar
+    note("", old="Geändert")
+    note("Neu", code=400)
+    a.api("POST", "events", ev(day, stand=2, persons=2))  # der Termindialog darf auch gesperrte Stände belegen
+    assert info()["status"] == "closed" and info()["events"] == 1
+    db.put("hours", full)
+    assert info()["manual"] == "partial" and info()["used"] == 5

@@ -434,6 +434,11 @@ function eventsOn(id, d) {
   const next = add(d, 1), all = S.cal.events.filter(e => e.stand_id === id && e.start < next && (e.end > d + 'T00:00' || e.start >= d));
   return { evs: all.filter(e => !e.signup), ups: all.filter(e => e.signup) };
 }
+/* Freigegeben sind Stände, die an dem Wochentag angehakt sind. Andere erscheinen nur, wenn dort etwas eingetragen ist. */
+const released = (id, d) => { const t = S.cal.hours[wday(d)]; return t.open && !(t.off || []).includes(id); };
+const asksOn = (id, d) => S.cal.requests.filter(r => r.stand_id === id && r.start.slice(0, 10) === d);
+const shown = d => picked().filter(s => { const { evs, ups } = eventsOn(s.id, d); return released(s.id, d) || evs.length || ups.length || asksOn(s.id, d).length || noteOf(s.id, d); });
+const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? 'Geschlossen, kein buchbarer Wochentag.' : 'Geschlossen, der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
 const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
 const reqLink = e => h`<a href="#anfragen/${e.request}">Anfrage öffnen</a>`;
 /* Terminzeile, im Fenster zum Antippen. Strich und Name zeigen, wer eingetragen oder bestätigt hat. */
@@ -460,21 +465,22 @@ const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => even
 /* Informationen zum gewählten Tag, nur zur Ansicht. */
 function dayInfo() {
   const d = S.day, t = S.cal.hours[wday(d)], off = awayOn(d);
-  return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${picked().map(s => {
-    const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = S.cal.requests.filter(r => r.stand_id === s.id && r.start.slice(0, 10) === d);
-    const why = x.status !== 'closed' ? '' : x.manual ? '' : x.closure || (t.open ? 'Der Stand ist an diesem Wochentag nicht buchbar' : 'Kein buchbarer Wochentag');
+  return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${notShown(d)}${shown(d).map(s => {
+    const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = asksOn(s.id, d), free = released(s.id, d);
+    const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${NAMES[x.status]}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
     ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken. Mehrere Tage wählst du mit ${CTRL} + Klick aus.</p>`;
 }
 function dayPanel() {
-  const d = S.day, many = picked().length > 1;
+  const d = S.day, many = picked().filter(s => released(s.id, d)).length > 1;
   return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>
   ${S.cal.requests.filter(r => r.start.slice(0, 10) === d && picked().some(s => s.id === r.stand_id)).map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${many && h`<label>Status für alle Stände<select data-chg="allStatus"><option value="-">Bitte wählen</option><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label>`}
-  ${picked().map(s => {
+  ${notShown(d)}${shown(d).map(s => {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d);
+    if (!released(s.id, d)) return h`<section class="stand"><div><h3>${s.name}</h3><p class="mut">An diesem Wochentag nicht freigegeben.</p></div>${noteOf(s.id, d) && noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
     return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
     ${x.manual === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${x.extra || ''}" placeholder="freiwillig"></label>${x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
     ${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
@@ -529,12 +535,12 @@ A.editDays = () => openDay();
 A.noDays = () => { S.multi.clear(); drawCalendar(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !dlg.open && S.view === 'kalender' && S.multi.size) A.noDays(); });
 function multiPanel() {
-  const l = S.cal.stands, st = l.length > 1 ? h`<label>Stand<select name="stand"><option value="">Alle Stände</option>${l.map(s => h`<option value="${s.id}" ${raw(s.id === S.stand ? 'selected' : '')}>${s.name}</option>`)}</select></label>` : '';
+  const l = S.cal.stands.filter(s => marked().some(d => released(s.id, d))), st = l.length > 1 ? h`<label>Stand<select name="stand"><option value="">Alle Stände</option>${l.map(s => h`<option value="${s.id}" ${raw(s.id === S.stand ? 'selected' : '')}>${s.name}</option>`)}</select></label>` : '';
   const us = S.me.role === 'admin' && S.cal.users.length > 1 && h`<label>Benutzer<select name="user">${[byId(S.me.id), ...S.cal.users.filter(u => u.id !== S.me.id)].map(u => h`<option value="${u.id}">${u.name}</option>`)}</select></label>`;
   return h`<div><h2>${nDays()} bearbeiten</h2><p class="mut">${marked().map(short).join(' · ')}</p></div>
-  <form class="col stand" data-form="mStatus"><h3>Status</h3>${st}<label>Neuer Status<select name="status"><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label><p class="err" role="alert"></p><div><button class="b p s">Status setzen</button></div></form>
+  ${l.length ? h`<form class="col stand" data-form="mStatus"><h3>Status</h3>${st}<label>Neuer Status<select name="status"><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label><p class="err" role="alert"></p><div><button class="b p s">Status setzen</button></div></form>` : h`<p class="mut">An diesen Tagen ist kein Stand freigegeben. Termine kannst du trotzdem eintragen.</p>`}
   <section class="stand"><h3>Termin</h3><div><button class="b o" data-do="newEvent">${icon('plus')}Termin an allen ausgewählten Tagen</button></div></section>
-  <form class="col stand" data-form="mNote"><h3>Notiz</h3>${st}<label>Text (nur intern)<textarea name="note" rows="2" maxlength="2000" required></textarea></label><p class="mut">Vorhandene Notizen bleiben stehen, der Text kommt darunter.</p><p class="err" role="alert"></p><div><button class="b p s">Notiz hinzufügen</button></div></form>
+  ${l.length > 0 && h`<form class="col stand" data-form="mNote"><h3>Notiz</h3>${st}<label>Text (nur intern)<textarea name="note" rows="2" maxlength="2000" required></textarea></label><p class="mut">Vorhandene Notizen bleiben stehen, der Text kommt darunter.</p><p class="err" role="alert"></p><div><button class="b p s">Notiz hinzufügen</button></div></form>`}
   <form class="col stand" data-form="mAway"><h3>Keine Zeit</h3>${us || h`<p class="mut">Gilt für dich. Geschlossene Tage werden übersprungen.</p>`}<p class="err" role="alert"></p><div class="row wrap"><button class="b p s" value="on">Eintragen</button><button class="b o s" value="off">Austragen</button></div></form>`;
 }
 const mStands = d => d.stand ? [+d.stand] : S.cal.stands.map(s => s.id);
@@ -545,9 +551,11 @@ F.mStatus = async f => {
   if (!await forced(async force => { asked = force; r = await send(force); }, 'Trotzdem schließen')) { openDay(); S.back = false; return; }
   if (asked) await done(); else { S.back = false; await quiet(); }
   if (r.notes.length) { await dropNotes(r.notes); await V.kalender(); openDay(); }
-  toast(`Status für ${nDays()} gespeichert`);
+  toast(`Status für ${count(r.count, 'Tag', 'Tage')} gespeichert${skipped(r.count)}`);
 };
-F.mNote = async f => { const d = formData(f); await api('PUT', 'note', { dates: marked(), stands: mStands(d), note: d.note, append: true }); f.elements.note.value = ''; await quiet(); toast(`Notiz an ${count(S.multi.size, 'Tag', 'Tagen')} hinzugefügt`); };
+/* Tage, an denen der Stand nicht freigegeben ist, lässt der Server aus. */
+const skipped = n => n < S.multi.size ? `, ${count(S.multi.size - n, 'nicht freigegebener Tag', 'nicht freigegebene Tage')} übersprungen` : '';
+F.mNote = async f => { const d = formData(f), r = await api('PUT', 'note', { dates: marked(), stands: mStands(d), note: d.note, append: true }); f.elements.note.value = ''; await quiet(); toast(`Notiz an ${count(r.count, 'Tag', 'Tagen')} hinzugefügt${skipped(r.count)}`); };
 F.mAway = async (f, by) => {
   const on = by?.value !== 'off', d = formData(f), r = await api('PUT', 'absence', { dates: marked(), on, user: +(d.user || S.me.id) });
   await quiet(); toast(on ? `Eingetragen für ${count(r.count, 'Tag', 'Tage')}${r.count < S.multi.size ? `, ${count(S.multi.size - r.count, 'geschlossener Tag', 'geschlossene Tage')} übersprungen` : ''}` : 'Ausgetragen');
@@ -601,7 +609,7 @@ const CHG = {
   owner: e => api('PUT', `events/${e.dataset.id}/owner`, { by: +e.value || null }),
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   seats: e => api('PUT', 'day', { date: S.day, status: 'partial', persons: Number(e.value || 0), stands: [+e.dataset.id] }),
-  allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
+  allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().filter(s => released(s.id, S.day)).map(s => s.id) }),
 };
 document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => {
   let again = false;
@@ -611,12 +619,21 @@ document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (
   } finally { await V.kalender(); if (again) openDay(); }
 }, null, []); });
 
+/* Im Termindialog sind alle Stände wählbar, auch nicht freigegebene. */
+function standLabel(s, l) {
+  const no = l.filter(d => !released(s.id, d));
+  return s.name + (!no.length ? '' : l.length > 1 ? ' (nicht an allen Tagen freigegeben)' : ` (${WDL[wday(l[0])].toLowerCase()}s nicht freigegeben)`);
+}
+document.addEventListener('change', e => {
+  const f = e.target.form, d = f?.dataset.form === 'event' && f.elements.sd && isoDate(f.elements.sd.value);
+  if (d) $$('[name=stand] option', f).forEach(o => { o.textContent = standLabel(S.cal.stands.find(s => s.id === +o.value), [d]); });
+});
 function eventForm(e) {
   const many = !e && S.multi.size > 0, day = many ? marked()[0] : S.day;
-  const x = S.cal.hours[wday(day)], st = e?.stand_id ?? (S.stand === 'all' ? S.cal.stands[0].id : S.stand);
+  const x = S.cal.hours[wday(day)], st = e?.stand_id ?? (S.stand === 'all' ? (S.cal.stands.find(s => released(s.id, day)) || S.cal.stands[0]).id : S.stand);
   const from = e ? e.start : `${day}T${x.from}`, to = e ? e.end : `${day}T${hm(Math.min(mins(x.from) + 120, mins(x.to)))}`;
   open(h`<form class="col" data-form="event" data-id="${e?.id}"><h2>${e ? 'Termin bearbeiten' : many ? `Neuer Termin an ${count(S.multi.size, 'Tag', 'Tagen')}` : 'Neuer Termin'}</h2>${many && h`<p class="mut">${marked().map(short).join(' · ')}</p>`}${e?.request && h`<p>${reqLink(e)}</p>`}<label>Titel<input name="title" required maxlength="200" value="${e?.title}"></label>
-  <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
+  <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${standLabel(s, many ? marked() : [from.slice(0, 10)])}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
   ${many ? h`<div class="two"><label>Beginn${timeIn('st', from.slice(11, 16), 'Beginn')}</label><label>Ende${timeIn('et', to.slice(11, 16), 'Ende')}</label></div>` : [['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && !many && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
   ${e && ownerIn(e, 'name="by"')}<label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
@@ -685,7 +702,7 @@ V.staende = async () => {
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
   const act = d.stands.filter(s => s.active); S.hours = d.hours;
   page(h`<div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als ausgebucht. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands"><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Stände speichern</button><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
-  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: buchbare Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}>${s.name}</label>`)}</div>`}</div>`)}</div>
+  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur Termine gehen trotzdem.</p></div><form class="col" data-form="booking"><div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: buchbare Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}>${s.name}</label>`)}</div>`}</div>`)}</div>
   <div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, d.hours.findIndex(x => x.open))}"></button></div>
   <label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section></div>`);
   drawStands(); copyLabel();

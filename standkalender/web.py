@@ -806,6 +806,9 @@ def split_link(note):
     return (note[:m.start()], m[0].strip()) if m else (note, "")
 
 
+NOT_RELEASED = "An diesem Wochentag ist der Stand nicht freigegeben."
+
+
 @app.put("/api/day")
 @need()
 def set_day():
@@ -815,18 +818,21 @@ def set_day():
         raise Err("Ungültiger Status.")
     ids = stand_ids(d)
     persons = number(d, "persons", 0, 9999, "Belegte Plätze") if "persons" in d else None
+    pairs = [(i, x.isoformat()) for i in ids for x in days if events.released(i, x)]
+    if not pairs:
+        raise Err(NOT_RELEASED)
     if "dates" in d and status == "closed" and d.get("force") is not True:
-        found = [x for day in days for x in booked(ids, day)]
+        found = [x for day in days for x in booked([i for i in ids if events.released(i, day)], day)]
         if found:
             raise Err("An diesen Tagen gibt es schon Termine oder Anfragen. Sie bleiben beim Schließen bestehen.", 409, conflicts=found[:30])
     with db.tx():
-        for sid, day in ((i, x.isoformat()) for i in ids for x in days):
+        for sid, day in pairs:
             old = db.one("SELECT persons FROM day_status WHERE stand_id=? AND date=?", sid, day) if persons is None else None
             count = 0 if status != "partial" else old["persons"] if old else persons or 0
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
                 db.run("INSERT INTO day_status(stand_id, date, status, persons, by_user) VALUES(?,?,?,?,?)", sid, day, status, count, g.user["id"])
-    return ok(notes=free_notes(ids, days) if status in (None, "free") else [])
+    return ok(count=len({day for _, day in pairs}), notes=free_notes(ids, days) if status in (None, "free") else [])
 
 
 def free_notes(ids, days):
@@ -842,6 +848,8 @@ def free_notes(ids, days):
 
 def booked(ids, day):
     """Termine und offene Anfragen eines Tages."""
+    if not ids:
+        return []
     begin = dt.datetime.combine(day, dt.time())
     marks = ",".join("?" * len(ids))
     return [{k: e[k] for k in ("title", "start", "end")} for e in events.between(ids, begin, begin + dt.timedelta(days=1))] + [
@@ -856,8 +864,13 @@ def set_note():
     (old weicht ab), bleiben beide Fassungen untereinander stehen."""
     d, ids = body(), stand_ids(body())
     note, days, merged = text(d, "note", "Notiz", 2000, need=d.get("append") is True), dates(d), False
+    # Vorhandene Notizen bleiben auch an nicht freigegebenen Tagen änderbar.
+    pairs = [(i, x.isoformat()) for i in ids for x in days if events.released(i, x) or d.get("append") is not True and db.one(
+        "SELECT 1 FROM day_notes WHERE stand_id=? AND date=?", i, x.isoformat())]
+    if not pairs:
+        raise Err(NOT_RELEASED)
     with db.tx():
-        for sid, day in ((i, x.isoformat()) for i in ids for x in days):
+        for sid, day in pairs:
             row = db.one("SELECT note FROM day_notes WHERE stand_id=? AND date=?", sid, day)
             now, new = row["note"] if row else "", note
             if now and d.get("append") is True:
@@ -871,7 +884,7 @@ def set_note():
             db.run("DELETE FROM day_notes WHERE stand_id=? AND date=?", sid, day)
             if new:
                 db.run("INSERT INTO day_notes VALUES(?,?,?,?,?)", sid, day, new, g.user["name"], events.now().strftime(events.FMT))
-    return ok(merged=merged, note=db.one("SELECT * FROM day_notes WHERE stand_id=? AND date=?", ids[0], days[0].isoformat()))
+    return ok(count=len({day for _, day in pairs}), merged=merged, note=db.one("SELECT * FROM day_notes WHERE stand_id=? AND date=?", ids[0], days[0].isoformat()))
 
 
 def open_days(first, count):

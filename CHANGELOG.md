@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.12.0
+- Status, belegte Plätze und Notizen gibt es nur noch für Stände, die an dem Wochentag freigegeben sind. Im Termindialog bleiben alle Stände wählbar.
+- Früher von Hand gesetzter Status an nicht freigegebenen Tagen ruht, bis der Wochentag wieder angehakt wird
+- Abmelde-Symbol mit Hintergrund
+
 ## 1.11.0
 - Von Hand gesetzter Status und belegte Plätze zeigen farbig, wer sie eingetragen hat
 - „Eingetragen von“ lässt sich bei Terminen nachträglich zuordnen

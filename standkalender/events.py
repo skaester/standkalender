@@ -208,6 +208,12 @@ def day_hours(day):
     return h["open"], at(h["from"]), at(h["to"])
 
 
+def released(sid, day):
+    """Ob der Stand an diesem Wochentag freigegeben ist."""
+    h = db.get("hours")[day.weekday()]
+    return h["open"] and sid not in h.get("off", ())
+
+
 def closures(first, last):
     """Schließzeiten, die [first, last] berühren. stands ist None (alle) oder eine Liste."""
     rows = db.all("SELECT * FROM closures WHERE first<=? AND last>=? ORDER BY first, id", last.isoformat(), first.isoformat())
@@ -255,6 +261,8 @@ def days(stand_ids, first, count):
             auto = ("closed" if closure or not is_open else "full" if nobody or cap and used >= cap
                     else "partial" if touched or groups else "free")
             man, extra, by = manual.get((sid, d.isoformat()), (None, 0, None))
+            if not is_open:  # nicht freigegebene Stände lassen sich nicht von Hand öffnen, der Eintrag ruht nur
+                man, extra, by = None, 0, None
             status, real = man or auto, used
             if man == "partial":  # von Hand eingetragene Personen kommen dazu und können den Tag füllen
                 used += extra
