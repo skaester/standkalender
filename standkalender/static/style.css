@@ -110,7 +110,7 @@ fieldset{border:0;padding:0;margin:0;display:grid;gap:10px}legend{font-weight:70
 .who{display:inline-flex;align-items:center;gap:7px}.ev .who{font-size:14px}.who u{width:10px;height:10px;border-radius:50%;background:var(--u);flex:none}
 .badge{border-radius:12px;padding:2px 12px;font-weight:700;font-size:14px;white-space:nowrap;flex:none}.dbl{font-size:14px}
 summary{cursor:pointer;font-weight:650;color:var(--teal);padding:6px 0}details form{padding-top:8px}
-.g.mul{box-shadow:inset 0 0 0 3px var(--ring);background:var(--soft);opacity:1}.pp.nt svg{display:block;width:21px;height:21px}.nb{fill:var(--teal)}.nc{fill:var(--bg);opacity:.5}.nl{fill:none;stroke:var(--bg);stroke-width:2.2;stroke-linecap:round}
+.pp.nt svg{display:block;width:21px;height:21px}.nb{fill:var(--teal)}.nc{fill:var(--bg);opacity:.5}.nl{fill:none;stroke:var(--bg);stroke-width:2.2;stroke-linecap:round}
 .bar{align-items:flex-start}.bar>.row{flex:1}.out{background:var(--soft);width:46px;height:46px;border-radius:23px;flex:none}.out:hover{background:var(--line)}.side .out{display:none}
 .rq{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.hit{background:var(--soft);box-shadow:0 0 0 2px var(--ring);border-radius:12px;padding-inline:14px}
 .run{background:var(--soft);border-radius:12px;padding:12px 14px;display:grid;gap:10px}

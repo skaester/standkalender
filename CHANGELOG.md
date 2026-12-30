@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.13.0
+- Mehrfachauswahl von Tagen mit Strg + Klick wieder entfernt
+
 ## 1.12.0
 - Status, belegte Plätze und Notizen gibt es nur noch für Stände, die an dem Wochentag freigegeben sind. Im Termindialog bleiben alle Stände wählbar.
 - Früher von Hand gesetzter Status an nicht freigegebenen Tagen ruht, bis der Wochentag wieder angehakt wird

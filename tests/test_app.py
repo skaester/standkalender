@@ -886,51 +886,23 @@ def test_absence_only_on_open_days():
     assert len(web.absence_runs()) == 1  # der Zeitraum bleibt zusammen
     put(date=str(fri), on=False, whole=True)
     assert not web.absence_runs()
-    some = [str(day + dt.timedelta(days=i)) for i in (0, 4, 5, 7, 11)]
-    assert put(dates=some)["count"] == 3
-    assert sum(1 for _ in db.all("SELECT * FROM absences")) == 3
-    put(400, dates=some[:1])
-    put(dates=some, on=False)
-    assert not web.absence_runs()
-    for bad in ([], "x", [1], ["2027-02-30"], [str(day)] * 101):
-        put(400, dates=bad)
-
-
-def test_many_days():
-    a, day = user(), monday()
-    two = [str(day), str(day + dt.timedelta(days=2))]
-    st = lambda s, code=200, **kw: a.api("PUT", "day", {"dates": two, "status": s, "stands": [1]} | kw, code=code)
-    st("full")
-    assert [pub(d) for d in two] == ["full", "full"]
-    st(None)
-    r = a.api("POST", "events", ev(day, dates=two))
-    assert r["count"] == 2 and [e["start"] for e in db.all("SELECT start FROM events ORDER BY start")] == [f"{d}T10:00" for d in two]
-    r = a.api("POST", "events", ev(day, dates=two + [str(day + dt.timedelta(days=3))]), code=409)
-    assert [c["start"][:10] for c in r["conflicts"]] == two and len(db.all("SELECT * FROM events")) == 2
-    a.api("POST", "events", ev(day, dates=two, repeat=1, until=str(day + dt.timedelta(days=30))), code=400)
-    C().api("POST", "public/requests", req(day))
-    assert len(st("closed", 409)["conflicts"]) == 3
-    assert pub(day) != "closed"
-    st("closed", force=True)
-    assert [pub(d) for d in two] == ["closed", "closed"] and len(db.all("SELECT * FROM events")) == 2
 
 
 def test_day_notes():
     a = user()
     b, day = user("zwei@example.org", "user"), monday()
-    put = lambda c, note, code=200, **kw: c.api("PUT", "note", {"date": str(day), "stands": [1], "note": note} | kw, code=code)
+    put = lambda c, note, code=200, **kw: c.api("PUT", "note", {"date": str(day), "stand": 1, "note": note} | kw, code=code)
     C().api("PUT", "note", {}, code=401)
     assert put(a, "Schlüssel\nim Büro", old="")["note"]["by_name"] == "A"
     r = put(b, "Anderes", old="")
     assert r["merged"] and r["note"]["note"] == "Schlüssel\nim Büro\nAnderes"
     assert put(b, "Neu", old=r["note"]["note"])["note"]["note"] == "Neu"
-    put(b, "Mehr", append=True, dates=[str(day), str(day + dt.timedelta(days=1))])
     notes = a.api("GET", f"calendar?month={day:%Y-%m}")["notes"]
-    assert [n["note"] for n in notes] == ["Neu\nMehr", "Mehr"][:len(notes)]
-    put(a, "", append=True, code=400)
-    put(a, "x" * 2001, code=400)
-    assert put(a, "", old="Neu\nMehr")["note"] is None
-    assert "Mehr" not in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}"))
+    assert [n["note"] for n in notes] == ["Neu"]
+    put(a, "x" * 10001, code=400)
+    put(a, "x", code=404, stand=9)
+    assert "Neu" not in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}"))
+    assert put(a, "", old="Neu")["note"] is None
 
 
 def test_event_links_to_request():
@@ -951,18 +923,16 @@ def test_event_links_to_request():
 
 def test_free_offers_to_drop_notes():
     a, day = user(), monday()
-    nxt = str(day + dt.timedelta(days=2))
     a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True}, {"name": "B", "active": True}]})
-    a.api("PUT", "note", {"dates": [str(day), nxt], "stands": [1], "note": "Alt"})
+    a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "Alt"})
     st = lambda s, ids=(1,), **kw: a.api("PUT", "day", {"date": str(day), "status": s, "stands": list(ids)} | kw)["notes"]
     assert st("full") == [] and st("partial") == [] and st("closed") == []
     assert st(None) == st("free") == st("free", (1, 2)) == [{"stand_id": 1, "date": str(day), "note": "Alt"}]
     assert st("free", (2,)) == []
-    assert [n["date"] for n in st("free", dates=[str(day), nxt])] == [str(day), nxt]
     a.api("POST", "events", ev(day))
     assert st(None) == []  # nicht frei, weil es einen Termin gibt
-    assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Anders"})["note"]["note"] == "Alt"
-    assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Alt"})["note"] is None
+    assert a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "", "old": "Anders"})["note"]["note"] == "Alt"
+    assert a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "", "old": "Alt"})["note"] is None
 
 
 def test_manual_status_and_event_owner():
@@ -999,7 +969,7 @@ def test_only_released_stands():
     a, day = user(), monday()
     a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": 6}, {"name": "B", "active": True, "capacity": 6}]})
     st = lambda s, ids, code=200, **kw: a.api("PUT", "day", {"date": str(day), "status": s, "stands": ids} | kw, code=code)
-    note = lambda n, sid=2, code=200, **kw: a.api("PUT", "note", {"date": str(day), "stands": [sid], "note": n} | kw, code=code)
+    note = lambda n, sid=2, code=200, **kw: a.api("PUT", "note", {"date": str(day), "stand": sid, "note": n} | kw, code=code)
     st("partial", [2], persons=3)
     note("Alt")
     full = db.get("hours")
@@ -1007,14 +977,9 @@ def test_only_released_stands():
     info = lambda: a.api("GET", f"calendar?month={day:%Y-%m}")["days"]["2"][str(day)]
     assert (info()["status"], info()["manual"], info()["used"], info()["by"]) == ("closed", None, 0, None) and pub(day, 2) == "closed"
     st("free", [2], 400)
-    assert st("free", [1, 2])["count"] == 1 and pub(day) == "free" and pub(day, 2) == "closed"
+    st("free", [1, 2])
+    assert pub(day) == "free" and pub(day, 2) == "closed"
     C().api("POST", "public/requests", req(day, stand=2), code=409)
-    # Mehrere Tage: Montag und Mittwoch sind für B nicht freigegeben, Dienstag schon
-    days = [str(day + dt.timedelta(days=i)) for i in range(3)]
-    assert st("full", [2], dates=days)["count"] == 1 and pub(days[1], 2) == "full" and pub(days[2]) == "closed"
-    st("free", [1, 2], 400, dates=[days[2]])
-    assert note("Neu", append=True, dates=days)["count"] == 1
-    note("Neu", append=True, code=400)
     note("Geändert", old="Alt")  # vorhandene bleiben änderbar
     note("", old="Geändert")
     note("Neu", code=400)
