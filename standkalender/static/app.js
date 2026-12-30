@@ -151,7 +151,8 @@ A.cycle = () => { const o = ['light', 'dark', 'system'], t = o[(o.indexOf(theme(
 const themes = () => h`<div class="seg th" role="group" aria-label="Design">${[['light', 'Hell'], ['dark', 'Dunkel'], ['system', 'System']].map(([k, n]) => h`<button data-do="theme" data-t="${k}" aria-pressed="${String(theme() === k)}">${icon(k)}${n}</button>`)}</div><button class="ic mb" data-do="cycle" aria-label="Design wechseln">${icon(theme())}</button>`;
 
 const nav = () => h`<div class="row" style="gap:0"><button class="ic" data-do="month" data-n="-1" aria-label="Vorheriger Monat">${icon('l')}</button><button class="ic" data-do="month" data-n="1" aria-label="Nächster Monat">${icon('r')}</button></div>`;
-A.month = async d => { S.month = shift(S.month, +d.n); await S.reload(); };
+/* Solange niemand geblättert hat, wählt der Server den ersten Monat mit buchbaren Tagen. */
+A.month = async d => { S.browsed = true; S.month = shift(S.month, +d.n); await S.reload(); };
 A.stand = async d => { S.stand = d.id === 'all' ? 'all' : +d.id; await S.reload(); };
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
@@ -161,10 +162,10 @@ const foot = () => h`<footer class="foot"><button data-do="legal" data-k="privac
 A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' : 'Impressum'}</h2><div class="pre">${S.cfg[d.k]}</div><button class="b p" data-do="close">Schließen</button></div>`, true);
 
 async function loadPublic() {
-  const seq = ++S.seq, d = await api('GET', `public/month?stand=${S.stand}&month=${S.month}`);
-  if (seq === S.seq) { S.data = d.days; drawPublic(); }
+  const seq = ++S.seq, d = await api('GET', `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`);
+  if (seq === S.seq) { S.data = d.days; S.month = d.month; drawPublic(); }
 }
-const askable = s => s >= S.cfg.today && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
+const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
 function drawPublic() {
   const c = S.cfg, days = grid(S.month), keep = $('#req') && formData($('#req'));
   if (!S.data[S.day] || !askable(S.day)) S.day = '';

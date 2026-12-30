@@ -264,3 +264,25 @@ def test_cookie_secure_behind_proxy():
     r = C().open("/api/login", method="POST", json={"email": "admin@example.org", "password": PW},
                  headers={"X-Standkalender": "1", "X-Forwarded-Proto": "https"})
     assert "Secure" in r.headers["Set-Cookie"] and "HttpOnly" in r.headers["Set-Cookie"]
+
+
+def test_first_bookable_month(monkeypatch):
+    a = user()
+    at = lambda *x: monkeypatch.setattr(events, "now", lambda: dt.datetime(*x))
+    month = lambda s=1: C().api("GET", f"public/month?stand={s}")["month"]
+    weekend = [{"open": i in (4, 5), "from": "09:00", "to": "19:00"} for i in range(7)]
+    a.api("PUT", "admin/booking", {"org": "V", "max_days": 365, "hours": weekend})
+    at(2026, 12, 20, 12)
+    assert month() == "2026-12"
+    at(2026, 12, 30, 12)  # nach dem letzten Samstag
+    assert month() == "2027-01"
+    at(2026, 12, 26, 12)  # letzter offener Tag, noch geöffnet
+    assert month() == "2026-12"
+    at(2026, 12, 26, 18, 45)
+    assert month() == "2027-01" and C().api("GET", "public/config")["first"] == "2026-12-27"
+    for d in ("01-01", "01-02", "01-08", "01-09", "01-15", "01-16", "01-22", "01-23", "01-29", "01-30"):
+        a.api("PUT", "day", {"date": "2027-" + d, "stands": [1], "status": "full"})
+    assert month() == "2027-02"
+    assert C().api("GET", "public/month?stand=1&month=2026-12")["month"] == "2026-12"
+    a.api("PUT", "admin/booking", {"org": "V", "max_days": 10, "hours": weekend})
+    assert month() == "2026-12"  # nichts buchbar

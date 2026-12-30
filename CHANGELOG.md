@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.0.3
+- Der öffentliche Kalender öffnet den nächsten Monat mit buchbaren Tagen
+- Heute ist nach Ende der Öffnungszeit nicht mehr anfragbar
+
 ## 1.0.2
 - Datum immer im Format TT.MM.JJJJ, mit Kalenderauswahl
 - Größerer Kalender im öffentlichen und internen Bereich

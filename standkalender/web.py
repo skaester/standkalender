@@ -307,6 +307,7 @@ def stands_public():
 def public_config():
     today = events.now().date()
     return ok(org=db.get("org"), stands=stands_public(), hours=db.get("hours"), today=today.isoformat(),
+              first=first_day().isoformat(),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -323,18 +324,39 @@ def default_privacy():
             f"Datenschutzaufsichtsbehörde beschweren.")
 
 
-def month_arg():
-    m = request.args.get("month", "")
+def month_arg(m=None):
+    m = m or request.args.get("month", "")
     first = date(m + "-01" if re.fullmatch(r"\d{4}-\d{2}", m) else "")
     return first - dt.timedelta(days=first.weekday()), 42
+
+
+def first_day():
+    """Heute, solange heute noch eine halbe Stunde Öffnungszeit übrig ist, sonst morgen."""
+    now = events.now()
+    late = now + dt.timedelta(minutes=30) >= events.day_hours(now.date())[2]
+    return now.date() + dt.timedelta(days=int(late))
+
+
+def next_month(sid):
+    """Erster Monat mit einem buchbaren Tag, höchstens ein Jahr voraus. Sonst der aktuelle Monat."""
+    today = events.now().date()
+    day, last = first_day(), today + dt.timedelta(days=min(db.get("max_days"), 366))
+    while day <= last:
+        end = min(last, (day.replace(day=1) + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1))
+        found = events.days([sid], day, (end - day).days + 1)[sid].values()
+        if any(v["status"] in ("free", "partial") for v in found):
+            return day.isoformat()[:7]
+        day = end + dt.timedelta(days=1)
+    return today.isoformat()[:7]
 
 
 @app.get("/api/public/month")
 def public_month():
     s = stand(request.args.get("stand", type=int), active=True)
-    first, count = month_arg()
+    month = request.args.get("month") or next_month(s["id"])
+    first, count = month_arg(month)
     # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
-    return ok(days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
+    return ok(month=month, days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
 
 
 @app.post("/api/public/requests")
