@@ -94,6 +94,9 @@ fieldset{border:0;padding:0;margin:0;display:grid;gap:10px}legend{font-weight:70
 .g{position:relative}.g>.vac{top:0;bottom:auto;right:-1px}
 .inf{display:grid;justify-items:start}.pp svg{width:16px;height:16px}.pp.bad{color:var(--red);display:flex;align-items:center;gap:4px}.pp.ask{color:var(--teal)}
 .cap{grid-column:3/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:500;font-size:15px}.cap input{width:96px;flex:none}
+.ic.blue{color:light-dark(#1d5fd6,#6ea8ff)}
+.d .mix{position:absolute;left:calc(50% - var(--c)*.24);width:calc(var(--c)*.48);bottom:calc(var(--c)*.1);height:6px;border-radius:3px;background:var(--full);box-shadow:0 0 0 1.5px var(--bg)}.d.past .mix{opacity:.45}.leg .ml{background:var(--full)}
+.g .mix{display:block;height:5px;border-radius:3px;background:var(--full);margin-top:4px;flex:none}
 .wr{white-space:normal;text-align:left;padding-block:8px}.prev{isolation:isolate;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px}.prev .cal{--c:44px;grid-template-columns:repeat(4,1fr)}
 @media(min-width:761px){.mb{display:none!important}}
 @media(max-width:1500px){.split{grid-template-columns:minmax(0,1fr) 320px;gap:24px}.g{padding:8px 6px}.g .st{font-size:12px;padding:1px 6px}}

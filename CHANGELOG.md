@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.4.0
+- Öffentlicher Kalender mit „Alle Stände“ als Startansicht. Ist nur ein Teil der Stände ausgebucht, zeigt das ein schmaler Balken.
+- Belegte Plätze lassen sich bei „Teilweise belegt“ eintragen, „Ausgebucht“ belegt alle Plätze
+- Tagesfenster mit der Maus per Doppelklick, auf Handy und Tablet weiter per Tipp
+- Automatisches Backup täglich, wöchentlich oder monatlich
+- Letzter Login in der Benutzerliste, Symbole zum Bearbeiten und Löschen
+
 ## 1.3.0
 - Die Belegung richtet sich nach Personen statt nach Stunden, die Plätze pro Tag sind je Stand einstellbar. Sind alle Plätze belegt, erscheint der Tag als ausgebucht.
 - E-Mails zu neuen Anfragen gehen nur noch an die eingetragenen Empfänger, alle mit Knöpfen zum Bestätigen und Ablehnen

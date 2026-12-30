@@ -332,7 +332,7 @@ def test_decide_from_mail():
     for bad in ("", "x", tok[:-2] + "aa", None, 5, ["x"]):
         C().api("POST", "decision/confirm", {"token": bad}, code=404)
     C().api("POST", "decision/loeschen", {"token": tok}, code=404)
-    db.run("INSERT INTO day_status VALUES(1,?,'closed')", day.isoformat())
+    db.run("INSERT INTO day_status(stand_id, date, status) VALUES(1,?,'closed')", day.isoformat())
     assert "geschlossen" in C().api("POST", "decision", {"token": tok})["warning"]
     r = C().api("POST", "decision/confirm", {"token": tok}, code=409)
     assert r["conflict"]
@@ -519,7 +519,7 @@ def test_vacation_days_public():
     assert get() == []
     a.api("PUT", f"closures/{c['id']}", {"first": f"{day}", "last": f"{day + dt.timedelta(days=1)}", "title": "Ferien", "public": True, "stands": None})
     assert get() == [f"{day}", f"{day + dt.timedelta(days=1)}"]
-    db.run("INSERT INTO day_status VALUES(1,?,'free')", f"{day}")
+    db.run("INSERT INTO day_status(stand_id, date, status) VALUES(1,?,'free')", f"{day}")
     assert get() == [f"{day + dt.timedelta(days=1)}"]
     a.api("POST", "events", ev(day + dt.timedelta(days=1)))
     x = events.days([1], day, 2)[1][f"{day + dt.timedelta(days=1)}"]
@@ -550,3 +550,88 @@ def test_capacity():
         a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "B", "active": True, "capacity": bad}]}, code=400)
     a.api("POST", "events", ev(day, "13:00", "14:00", persons=-1), code=400)
     assert "cap" not in str(C().api("GET", f"public/month?stand=1&month={day:%Y-%m}")) and "capacity" not in str(C().api("GET", "public/config"))
+
+
+def two_stands(a, cap=6):
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": cap}, {"name": "B", "active": True, "capacity": cap}]})
+
+
+def test_manual_seats():
+    a, day = user(), monday()
+    two_stands(a)
+    put = lambda s, code=200, **kw: a.api("PUT", "day", {"date": str(day), "stands": [1], "status": s} | kw, code=code)
+    info = lambda: events.days([1], day, 1)[1][str(day)]
+    put("partial", persons=4)
+    assert (info()["used"], info()["real"], info()["status"]) == (4, 0, "partial")
+    C().api("POST", "public/requests", req(day, persons=2))
+    a.api("POST", "requests/1/confirm", {})
+    assert (info()["used"], info()["status"]) == (6, "full") and pub(day) == "full"
+    put("partial")  # ohne Angabe bleibt die Zahl
+    assert info()["extra"] == 4
+    put("full")
+    assert (info()["used"], info()["real"], info()["extra"]) == (6, 2, 0)
+    put(None)
+    assert (info()["used"], info()["status"]) == (2, "partial")
+    put("partial", persons=-1, code=400)
+    C().api("POST", "public/requests", req(day, persons=1))
+    put("full")
+    assert "Ausgebucht" in a.api("POST", "requests/2/confirm", {}, code=409)["error"]
+    a.api("POST", "requests/2/confirm", {"force": True})
+
+
+def test_public_all_stands():
+    a, day = user(), monday()
+    two_stands(a)
+    d = str(day)
+    get = lambda: C().api("GET", f"public/month?stand=all&month={d[:7]}")
+    put = lambda sid, s: a.api("PUT", "day", {"date": d, "stands": [sid], "status": s})
+    for one, two, want, mixed in (("free", "free", "free", 0), ("full", "free", "free", 1), ("full", "partial", "partial", 1),
+                                  ("full", "full", "full", 0), ("closed", "free", "free", 0), ("closed", "full", "full", 0),
+                                  ("closed", "closed", "closed", 0), ("free", "partial", "partial", 0)):
+        put(1, one)
+        put(2, two)
+        r = get()
+        assert (r["days"][d], d in r["mixed"]) == (want, bool(mixed)), (one, two)
+        assert r["bookable"][d] == {str(i): s for i, s in ((1, one), (2, two)) if s in ("free", "partial")}
+    put(1, None)
+    put(2, None)
+    c = close(a, day, day, public=True, stands=[2])
+    r = get()
+    assert r["vacation"] == [] and r["closures"][0]["stands"] == ["B"]
+    a.api("DELETE", f"closures/{c['id']}")
+    close(a, day, day, public=True)
+    assert get()["vacation"] == [d] and get()["closures"][0]["stands"] == []
+    assert C().api("GET", "public/month?stand=all")["month"]
+
+
+def test_last_login():
+    a = user()
+    db.run("UPDATE users SET last_login=''")
+    c = C()
+    c.api("POST", "login", {"email": "admin@example.org", "password": "falsch-falsch"}, code=401)
+    row = lambda: a.api("GET", "admin/users")["users"][0]["last_login"]
+    assert row() == ""
+    db.run("UPDATE users SET password=?", web.PH.hash("richtig-richtig"))
+    c.api("POST", "login", {"email": "admin@example.org", "password": "richtig-richtig"})
+    assert row()[:10] == events.now().date().isoformat()
+
+
+def test_backup_schedule(monkeypatch):
+    a, made = user(), []
+    at = lambda *x: monkeypatch.setattr(events, "now", lambda: dt.datetime(*x))
+    monkeypatch.setattr(jobs.backup, "create", lambda *x, **k: made.append(events.now().isoformat()[:10]))
+    run = lambda *x: (made.clear(), at(*x), jobs.daily_backup(), list(made))[-1]
+    save = lambda code=200, **kw: a.api("PUT", "admin/backup", {"keep": 14, "time": "07:00"} | kw, code=code)
+    at(2027, 1, 6, 12)  # Mittwoch
+    save(every="weekly", weekday=0, day=1)
+    assert a.api("GET", "admin/system")["backup_next"] == "2027-01-11T07:00"
+    assert not run(2027, 1, 6, 13) and not run(2027, 1, 11, 6, 59)
+    assert run(2027, 1, 11, 7) and not run(2027, 1, 11, 8) and not run(2027, 1, 17, 8)
+    assert run(2027, 1, 20, 8) and not run(2027, 1, 20, 9)  # Server war am Montag aus
+    save(every="monthly", weekday=0, day=31)
+    assert a.api("GET", "admin/system")["backup_next"] == "2027-01-31T07:00"
+    assert run(2027, 1, 31, 7) and not run(2027, 2, 27, 8) and run(2027, 2, 28, 7) and not run(2027, 3, 30, 8)
+    save(every="daily")
+    assert not run(2027, 3, 30, 9) and run(2027, 3, 31, 7) and run(2027, 4, 1, 7) and not run(2027, 4, 1, 23)
+    for bad in ({"every": "x"}, {"weekday": 7}, {"day": 0}):
+        save(code=400, **bad)

@@ -46,7 +46,7 @@ Eine neue Version veröffentlichst du, indem du auf `main` die Nummer in `VERSIO
 
 ## Backups
 
-Täglich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der Weboberfläche ladbar. Lade sie regelmäßig herunter oder sichere den Container zusätzlich mit Proxmox: Ein Backup auf demselben Server hilft nicht bei einem Plattenausfall. Auf einem neuen Server brauchst du das Backup-Passwort.
+Täglich, wöchentlich oder monatlich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der Weboberfläche ladbar. Lade sie regelmäßig herunter oder sichere den Container zusätzlich mit Proxmox: Ein Backup auf demselben Server hilft nicht bei einem Plattenausfall. Auf einem neuen Server brauchst du das Backup-Passwort.
 
 ## Befehle im Container
 

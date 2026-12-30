@@ -221,7 +221,9 @@ def recovery_hash(user, code):
     return hashlib.sha256(f"{user['id']}:{code}".encode()).hexdigest()
 
 
-def login_session(user):
+def login_session(user, login=False):
+    if login:
+        db.run("UPDATE users SET last_login=? WHERE id=?", events.now().strftime(events.FMT), user["id"])
     session.clear()
     session.permanent = True
     session.update(uid=user["id"], v=user["version"])
@@ -340,14 +342,14 @@ def first_day():
     return now.date() + dt.timedelta(days=int(late))
 
 
-def next_month(sid):
+def next_month(ids):
     """Erster Monat mit einem buchbaren Tag, höchstens ein Jahr voraus. Sonst der aktuelle Monat."""
     today = events.now().date()
     day, last = first_day(), today + dt.timedelta(days=min(db.get("max_days"), 366))
     while day <= last:
         end = min(last, (day.replace(day=1) + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1))
-        found = events.days([sid], day, (end - day).days + 1)[sid].values()
-        if any(v["status"] in ("free", "partial") for v in found):
+        found = events.days(ids, day, (end - day).days + 1)
+        if any(v["status"] in ("free", "partial") for sid in ids for v in found[sid].values()):
             return day.isoformat()[:7]
         day = end + dt.timedelta(days=1)
     return today.isoformat()[:7]
@@ -355,16 +357,34 @@ def next_month(sid):
 
 @app.get("/api/public/month")
 def public_month():
-    s = stand(request.args.get("stand", type=int), active=True)
-    month = request.args.get("month") or next_month(s["id"])
+    """Status je Tag für einen Stand oder zusammengefasst für alle (stand=all)."""
+    names = {s["id"]: s["name"] for s in stands_public()}
+    ids = list(names) if request.args.get("stand") == "all" else [stand(request.args.get("stand", type=int), active=True)["id"]]
+    month = request.args.get("month") or next_month(ids)
     first, count = month_arg(month)
     # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
-    shut = [{k: c[k] for k in ("first", "last", "title")} for c in events.closures(first, first + dt.timedelta(days=count - 1))
-            if c["public"] and (c["stands"] is None or s["id"] in c["stands"])]
-    days = {d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()}
-    # Nur öffentliche Schließzeiten sind als Urlaub erkennbar, andere Tage sind einfach geschlossen.
-    vacation = [d for d, v in days.items() if v == "closed" and any(c["first"] <= d <= c["last"] for c in shut)]
-    return ok(month=month, closures=shut, days=days, vacation=vacation)
+    shut = [c | {"on": [i for i in ids if c["stands"] is None or i in c["stands"]]}
+            for c in events.closures(first, first + dt.timedelta(days=count - 1)) if c["public"]]
+    by_stand, days, vacation, mixed, bookable = events.days(ids, first, count), {}, [], [], {}
+    for d in by_stand[ids[0]]:
+        each = {i: by_stand[i][d]["status"] for i in ids}
+        days[d] = merged(each.values())
+        if "full" in each.values() and days[d] in ("free", "partial"):
+            mixed.append(d)
+        # Nur öffentliche Schließzeiten sind als Urlaub erkennbar, andere Tage sind einfach geschlossen.
+        if days[d] == "closed" and all(any(c["first"] <= d <= c["last"] and i in c["on"] for c in shut) for i in ids):
+            vacation.append(d)
+        bookable[d] = {i: v for i, v in each.items() if v in ("free", "partial")}
+    return ok(month=month, days=days, vacation=vacation, mixed=mixed, bookable=bookable,
+              closures=[{k: c[k] for k in ("first", "last", "title")}
+                        | {"stands": [] if len(c["on"]) == len(ids) else [names[i] for i in c["on"]]} for c in shut if c["on"]])
+
+
+def merged(each):
+    """Status mehrerer Stände an einem Tag. Geschlossene zählen nicht, ausgebuchte nur, wenn es alle sind."""
+    on = {v for v in each if v != "closed"}
+    left = on - {"full"}
+    return "closed" if not on else "full" if not left else "free" if left == {"free"} else "partial"
 
 
 @app.post("/api/public/requests")
@@ -502,7 +522,9 @@ def objections(r):
     x, found = day_of(r), []
     if x["status"] == "closed":
         found.append("An diesem Tag ist der Stand geschlossen.")
-    if x["cap"] and x["used"] + r["persons"] > x["cap"]:
+    if x["manual"] == "full":
+        found.append("Der Tag ist auf „Ausgebucht“ gestellt, alle Plätze sind belegt.")
+    elif x["cap"] and x["used"] + r["persons"] > x["cap"]:
         found.append(f"Mit dieser Anfrage wären es {x['used'] + r['persons']} Personen bei {x['cap']} Plätzen.")
     return found
 
@@ -541,7 +563,7 @@ def login():
         session.clear()
         session.update(pending=u["id"], v=u["version"], t=int(time.time()))
         return ok(totp=True)
-    login_session(u)
+    login_session(u, True)
     return ok(me=me(u))
 
 
@@ -558,7 +580,7 @@ def login_totp():
         throttle.fail(key)
         raise Err("Der Code ist falsch oder wurde schon verwendet.")
     throttle.clear(key)
-    login_session(u)
+    login_session(u, True)
     return ok(me=me(db.one("SELECT * FROM users WHERE id=?", u["id"])))
 
 
@@ -652,12 +674,15 @@ def set_day():
     ids = d.get("stands")
     if not isinstance(ids, list) or not ids:
         raise Err("Stand fehlt.")
+    persons = number(d, "persons", 0, 9999, "Belegte Plätze") if "persons" in d else None
     with db.tx():
         for sid in ids:
             stand(sid)
+            old = db.one("SELECT persons FROM day_status WHERE stand_id=? AND date=?", sid, day) if persons is None else None
+            count = 0 if status != "partial" else old["persons"] if old else persons or 0
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
-                db.run("INSERT INTO day_status VALUES(?,?,?)", sid, day, status)
+                db.run("INSERT INTO day_status(stand_id, date, status, persons) VALUES(?,?,?,?)", sid, day, status, count)
     return ok()
 
 
@@ -1003,7 +1028,7 @@ def save_booking():
 @app.get("/api/admin/users")
 @need("admin")
 def users():
-    return ok(users=[me(u) for u in db.all("SELECT * FROM users ORDER BY name")])
+    return ok(users=[me(u) | {"last_login": u["last_login"]} for u in db.all("SELECT * FROM users ORDER BY name")])
 
 
 @app.post("/api/admin/users")
@@ -1053,10 +1078,10 @@ def del_user(uid):
 @need("admin")
 def system():
     s = db.get("smtp")
-    return ok(smtp=s | {"password": "", "has_password": bool(s["password"])}, notify=db.get("notify"),
+    return ok(smtp=s | {"password": "", "has_password": bool(s["password"])}, notify=db.get("notify"), backup_next=jobs.backup_due(1).strftime(events.FMT),
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
-              **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep",
+              **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
                                         "retention_days", "retention_rejected_days", "imprint", "privacy")})
 
 
@@ -1133,6 +1158,11 @@ def save_colors():
 def save_backup():
     d = body()
     keep = number(d, "keep", 1, 365, "Aufbewahrung")
+    every = d.get("every", db.get("backup_every"))
+    if every not in ("daily", "weekly", "monthly"):
+        raise Err("Ungültiger Rhythmus.")
+    weekday = number(d, "weekday", 0, 6, "Wochentag") if "weekday" in d else db.get("backup_weekday")
+    monthday = number(d, "day", 1, 31, "Tag im Monat") if "day" in d else db.get("backup_day")
     try:
         at = dt.time.fromisoformat(d.get("time")).strftime("%H:%M")
     except (TypeError, ValueError):
@@ -1143,6 +1173,12 @@ def save_backup():
     with db.tx():
         db.put("backup_keep", keep)
         db.put("backup_time", at)
+        db.put("backup_every", every)
+        db.put("backup_weekday", weekday)
+        db.put("backup_day", monthday)
+        # Ein neuer Rhythmus gilt ab dem nächsten Termin und holt keinen vergangenen nach.
+        if (db.get("last_auto_backup") or "") < jobs.backup_due(-1).date().isoformat():
+            db.put("last_auto_backup", jobs.backup_due(-1).date().isoformat())
         if pw:
             backup.set_password(pw)
     return ok()

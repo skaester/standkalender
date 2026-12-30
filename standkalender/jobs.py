@@ -1,4 +1,5 @@
 """Hintergrundaufgaben: E-Mail-Versand, Löschfristen, tägliches Backup."""
+import calendar
 import datetime as dt
 import logging
 import smtplib
@@ -66,12 +67,30 @@ def cleanup():
         events.save(e["stand_id"], e["href"], text, external=2)
 
 
+def backup_on(day):
+    """Ist an diesem Tag ein Backup vorgesehen? Fehlt der Monatstag, gilt der letzte Tag des Monats."""
+    every = db.get("backup_every")
+    if every == "weekly":
+        return day.weekday() == db.get("backup_weekday")
+    if every == "monthly":
+        return day.day == min(db.get("backup_day"), calendar.monthrange(day.year, day.month)[1])
+    return True
+
+
+def backup_due(step):
+    """Letzter fälliger (step=-1) oder nächster (step=1) Zeitpunkt für das automatische Backup."""
+    now, at = events.now(), dt.time.fromisoformat(db.get("backup_time"))
+    day = now.date()
+    while not backup_on(day) or (dt.datetime.combine(day, at) > now) != (step > 0):
+        day += dt.timedelta(days=step)
+    return dt.datetime.combine(day, at)
+
+
 def daily_backup():
-    now = events.now()
-    due = dt.datetime.combine(now.date(), dt.time.fromisoformat(db.get("backup_time")))
-    last = db.get("last_auto_backup") or ""
-    if now >= due and last < now.date().isoformat():
-        db.put("last_auto_backup", now.date().isoformat())
+    # Der letzte fällige Termin wird nachgeholt, falls der Server zu der Zeit aus war.
+    due = backup_due(-1).date().isoformat()
+    if (db.get("last_auto_backup") or "") < due:
+        db.put("last_auto_backup", due)
         backup.create()
 
 

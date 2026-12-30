@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -43,6 +43,9 @@ DEFAULTS = {
     "max_days": 365,
     "retention_days": 30,
     "retention_rejected_days": 7,
+    "backup_every": "daily",  # daily, weekly oder monthly
+    "backup_weekday": 0,
+    "backup_day": 1,
     "backup_time": "03:00",
     "backup_keep": 14,
     "smtp": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "sender": ""},
@@ -115,6 +118,10 @@ def migrate():
             _conn.execute("ALTER TABLE stands ADD COLUMN capacity INTEGER NOT NULL DEFAULT 0")
             _conn.execute("UPDATE events SET persons=CAST(note AS INTEGER) WHERE external=1 AND persons=0 "
                           "AND note GLOB '[0-9]* Person*'")
+        if v < 6:
+            _conn.execute("ALTER TABLE users ADD COLUMN last_login TEXT NOT NULL DEFAULT ''")
+            # Von Hand eingetragene Personen bei "Teilweise belegt"
+            _conn.execute("ALTER TABLE day_status ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
