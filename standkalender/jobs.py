@@ -14,18 +14,20 @@ log = logging.getLogger("standkalender")
 wake = threading.Event()
 
 
-def queue(rcpt, subject, body):
+def queue(rcpt, subject, body, html=""):
     if db.get("smtp")["host"]:
-        db.run("INSERT INTO outbox(rcpt, subject, body) VALUES(?,?,?)", rcpt, subject, body)
+        db.run("INSERT INTO outbox(rcpt, subject, body, html) VALUES(?,?,?,?)", rcpt, subject, body, html)
         wake.set()
 
 
-def deliver(rcpt, subject, body):
+def deliver(rcpt, subject, body, html=""):
     s = db.get("smtp")
     m = EmailMessage()
     m["From"], m["To"], m["Subject"] = s["sender"], rcpt, subject
     m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain=s["sender"].rpartition("@")[2])
     m.set_content(body)
+    if html:
+        m.add_alternative(html, subtype="html")
     ctx = ssl.create_default_context()
     cls = smtplib.SMTP_SSL if s["security"] == "ssl" else smtplib.SMTP
     kw = {"context": ctx} if s["security"] == "ssl" else {}
@@ -40,7 +42,7 @@ def deliver(rcpt, subject, body):
 def send_mails():
     for m in db.all("SELECT * FROM outbox WHERE next<=? ORDER BY id LIMIT 20", time.time()):
         try:
-            deliver(m["rcpt"], m["subject"], m["body"])
+            deliver(m["rcpt"], m["subject"], m["body"], m["html"])
             db.run("DELETE FROM outbox WHERE id=?", m["id"])
             db.put("mail_error", "")
         except Exception as e:

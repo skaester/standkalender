@@ -119,7 +119,7 @@ def test_request_flow_and_recipients(monkeypatch):
     C().api("POST", "public/requests", req(day))
     mails = db.all("SELECT * FROM outbox")
     assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org", "zwei@example.org"]
-    assert not any(x in m["body"] for m in mails for x in ("Max", "max@", "5550142"))
+    assert not any(x in m["body"] + m["html"] for m in mails for x in ("Max", "max@", "5550142"))
     a.api("POST", "events", ev(day, "11:00", "13:00"))
     r = a.api("GET", "requests")["requests"][0]
     assert r["conflicts"][0]["title"] == "Geheim"
@@ -304,3 +304,72 @@ def test_migration_from_first_version():
     assert (r["name"], r["persons"], r["stand"]) == ("Alt", 0, "Stand A")
     user("b@example.org").api("POST", "requests/1/confirm", {})
     assert db.one("SELECT note FROM events")["note"] == ""
+
+
+def mail_setup():
+    db.put("smtp", db.get("smtp") | {"host": "smtp.example.org", "sender": "s@example.org"})
+    db.put("notify", ["extra@example.org"])
+
+
+def tokens():
+    import re
+    return {m["rcpt"]: re.findall(r"/anfrage#(\S+)", m["body"]) for m in db.all("SELECT * FROM outbox")}
+
+
+def test_decide_from_mail():
+    a, day = user(), monday()
+    mail_setup()
+    C().api("POST", "public/requests", req(day, name="Max <Muster>"))
+    t = tokens()
+    assert t["extra@example.org"] == [] and "/anfrage" not in str(db.one("SELECT * FROM outbox WHERE rcpt='extra@example.org'"))
+    tok = t["admin@example.org"][0]
+    m = db.one("SELECT * FROM outbox WHERE rcpt='admin@example.org'")
+    assert tok in m["html"] and "Bestätigen" in m["html"]
+    # Ansehen ändert nichts und verrät nichts
+    assert C().open("/anfrage").status_code == 200
+    info = C().api("POST", "decision", {"token": tok})
+    assert info["status"] == "open" and not info["conflict"] and "Muster" not in str(info) and "max@" not in str(info)
+    for bad in ("", "x", tok[:-2] + "aa", None, 5, ["x"]):
+        C().api("POST", "decision/confirm", {"token": bad}, code=404)
+    C().api("POST", "decision/loeschen", {"token": tok}, code=404)
+    a.api("POST", "events", ev(day, "11:00", "13:00"))
+    r = C().api("POST", "decision/confirm", {"token": tok}, code=409)
+    assert r["conflict"] and "Geheim" not in str(r)
+    C().api("POST", "decision/confirm", {"token": tok, "force": True})
+    assert db.one("SELECT * FROM events WHERE external=1")["title"] == "Max <Muster>"
+    C().api("POST", "decision/reject", {"token": tok}, code=409)
+    assert C().api("POST", "decision", {"token": tok})["status"] == "confirmed"
+    assert db.one("SELECT * FROM outbox WHERE rcpt='max@example.org'")
+
+
+def test_mail_link_bound_to_request_and_user():
+    a, day = user(), monday()
+    user("b@example.org")
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    t = {k: v[0] for k, v in tokens().items() if v}
+    a.api("DELETE", "admin/users/2")
+    C().api("POST", "decision", {"token": t["b@example.org"]}, code=404)
+    a.api("DELETE", "requests/1")
+    C().api("POST", "public/requests", req(day, email="andere@example.org"))
+    assert db.one("SELECT id FROM requests")["id"] == 1  # Nummer neu vergeben, alter Link gilt trotzdem nicht
+    C().api("POST", "decision/confirm", {"token": t["admin@example.org"]}, code=404)
+
+
+def test_mail_has_both_formats(monkeypatch):
+    sent = []
+
+    class Smtp:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self, **k): pass
+        def send_message(self, m): sent.append(m)
+    monkeypatch.setattr(jobs.smtplib, "SMTP", Smtp)
+    user()
+    mail_setup()
+    C().api("POST", "public/requests", req(monday()))
+    jobs.send_mails()
+    kinds = {m["To"]: [p.get_content_type() for p in m.walk()] for m in sent}
+    assert kinds == {"admin@example.org": ["multipart/alternative", "text/plain", "text/html"],
+                     "extra@example.org": ["text/plain"]}

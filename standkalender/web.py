@@ -17,6 +17,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error, InvalidHashError
 from flask import Flask, g, jsonify, request, send_file, session
 from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadData, URLSafeSerializer
+from markupsafe import escape
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -282,6 +284,7 @@ def on_crash(e):
 
 @app.get("/")
 @app.get("/intern")
+@app.get("/anfrage")
 def index():
     return app.send_static_file("index.html")
 
@@ -387,19 +390,94 @@ def public_request():
         raise Err(f"Bitte eine Zeit zwischen {lo:%H:%M} und {hi:%H:%M} Uhr wählen.")
     throttle.fail(ip)
     throttle.fail("req")
-    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons) "
+    rid = db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons) "
            "VALUES(?,?,?,?,?,?,?,?,?)", s["id"],
-           start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT), persons)
+           start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT), persons).lastrowid
     # Kontaktdaten stehen absichtlich nicht in der Benachrichtigung.
-    link = f"\n\nAnfrage öffnen: {BASE_URL}/intern#anfragen" if BASE_URL else "\n\nDetails stehen im internen Bereich."
-    for r in recipients():
-        jobs.queue(r, f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}",
-                   f"Es gibt eine neue Terminanfrage.\n\n{when(s, start, end, persons)}{link}\n")
+    notify_new(db.one("SELECT * FROM requests WHERE id=?", rid), when(s, start, end, persons),
+               f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}")
     return ok()
 
 
-def recipients():
-    return sorted({u["email"] for u in db.all("SELECT email FROM users")} | set(db.get("notify")))
+def notify_new(r, info, subject):
+    """Benutzer bekommen Knöpfe zum Entscheiden, weitere Empfänger nur die Information."""
+    users = {u["email"]: u["id"] for u in db.all("SELECT id, email FROM users")}
+    for rcpt in sorted(set(users) | set(db.get("notify"))):
+        text, html = f"Es gibt eine neue Terminanfrage.\n\n{info}\n\n", ""
+        if not BASE_URL:
+            text += "Details stehen im internen Bereich.\n"
+        elif rcpt in users:
+            link = f"{BASE_URL}/anfrage#{decision_token(r, users[rcpt])}"
+            text += f"Bestätigen oder ablehnen: {link}\n\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
+            html = request_mail(info, link)
+        else:
+            text += f"Anfrage öffnen: {BASE_URL}/intern#anfragen\n"
+        jobs.queue(rcpt, subject, text, html)
+
+
+def request_mail(info, link):
+    stand_name, *rest = info.split("\n")
+    rows = "".join(f"<p style='margin:0 0 4px'>{escape(x)}</p>" for x in rest)
+    btn = "display:inline-block;padding:13px 24px;border-radius:24px;font-weight:bold;text-decoration:none;"
+    return f"""<!DOCTYPE html><html lang="de"><body style="margin:0;padding:24px;background:#ffffff;color:#13282e;\
+font:16px/1.5 Arial,sans-serif"><h1 style="font-size:22px;margin:0 0 16px">Neue Terminanfrage</h1>
+<p style="margin:0 0 4px"><b>{escape(stand_name)}</b></p>{rows}
+<p style="margin:24px 0"><a href="{escape(link)}" style="{btn}background:#1f7391;color:#ffffff">Bestätigen</a>
+&nbsp;<a href="{escape(link)}.ablehnen" style="{btn}background:#e6ecee;color:#13282e">Ablehnen</a></p>
+<p style="margin:0 0 16px">Beim Bestätigen wird der Termin in den Kalender eingetragen.</p>
+<p style="margin:0"><a href="{escape(BASE_URL)}/intern#anfragen" style="color:#1f7391">Kontaktdaten im internen Bereich ansehen</a></p>
+<p style="margin:24px 0 0;font-size:14px;color:#566a70">Die Knöpfe gelten nur für dich und diese Anfrage. Bitte leite die E-Mail nicht weiter.</p>
+</body></html>"""
+
+
+# --- Entscheiden über den Link aus der E-Mail -------------------------------------------------------------------------
+
+def signer():
+    return URLSafeSerializer(db.get("secret"), salt="entscheidung")
+
+
+def fingerprint(r):
+    """Bindet den Link an genau diese Anfrage, auch falls ihre Nummer nach dem Löschen neu vergeben wird."""
+    return hashlib.sha256("|".join(str(r[k]) for k in ("id", "created", "start", "end", "email", "phone")).encode()).hexdigest()[:20]
+
+
+def decision_token(r, uid):
+    return signer().dumps([r["id"], uid, fingerprint(r)])
+
+
+def by_token(token):
+    gone = Err("Dieser Link ist nicht mehr gültig.", 404)
+    try:
+        rid, uid, mark = signer().loads(token if isinstance(token, str) else "")
+    except (BadData, ValueError, TypeError):
+        raise gone from None
+    r = db.one("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE r.id=?", rid)
+    if not r or fingerprint(r) != mark or not db.one("SELECT 1 FROM users WHERE id=? AND must_change=0", uid):
+        raise gone
+    if r["end"] < events.now().strftime(events.FMT):
+        raise Err("Dieser Termin liegt in der Vergangenheit.")
+    return r
+
+
+@app.post("/api/decision")
+def decision_info():
+    r = by_token(body().get("token"))
+    at = [dt.datetime.fromisoformat(r[k]) for k in ("start", "end")]
+    # Ohne Anmeldung keine Kontaktdaten und keine fremden Termine, nur der Hinweis auf eine Überschneidung.
+    return ok(**{k: r[k] for k in ("stand", "start", "end", "persons", "status")},
+              conflict=r["status"] == "open" and bool(events.between([r["stand_id"]], *at)))
+
+
+@app.post("/api/decision/<action>")
+def decision_do(action):
+    d = body()
+    r = by_token(d.get("token"))
+    try:
+        return settle(r["id"], action, d.get("force"))
+    except Err as e:
+        if "conflicts" in e.extra:
+            raise Err(e.text, 409, conflict=True) from None
+        raise
 
 
 def people(n):
@@ -634,16 +712,19 @@ def requests_list():
 @app.post("/api/requests/<int:rid>/<action>")
 @need()
 def decide(rid, action):
+    return settle(rid, action, body().get("force"))
+
+
+def settle(rid, action, force):
     if action not in ("confirm", "reject"):
         raise Err("Nicht gefunden.", 404)
-    d = body()
     with db.tx():
         r = fetch("requests", rid)
         if r["status"] != "open":
             raise Err("Diese Anfrage wurde schon bearbeitet.", 409)
         start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
         if action == "confirm":
-            clash(r["stand_id"], start, end, d.get("force"))
+            clash(r["stand_id"], start, end, force)
             # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
             events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1)
         db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],

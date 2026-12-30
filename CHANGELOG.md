@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.1.0
+- Anfragen lassen sich direkt aus der E-Mail bestätigen oder ablehnen, der Termin wird dabei eingetragen
+
 ## 1.0.4
 - Terminanfragen fragen die Anzahl der Personen ab
 - Die Personenzahl steht in der Anfrage, im Termin und in den E-Mails

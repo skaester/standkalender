@@ -206,6 +206,23 @@ F.request = async f => {
   $$('.d.sel').forEach(e => e.classList.remove('sel'));
 };
 
+/* ---------- Entscheiden über den Link aus der E-Mail ---------- */
+async function decision() {
+  const link = location.hash.slice(1), reject = link.endsWith('.ablehnen');
+  S.token = reject ? link.slice(0, -9) : link;
+  const box = c => { root.innerHTML = h`${head()}<main class="login"><div class="col">${c}<p class="err" role="alert"></p><a href="/intern#anfragen">Kontaktdaten im internen Bereich ansehen</a></div></main>`; };
+  let d; try { d = await api('POST', 'decision', { token: S.token }); } catch (e) { box(h`<h2>Terminanfrage</h2><p>${e.message}</p>`); return; }
+  const info = h`<p><b>${d.stand}</b><br>${full(d.start)}<br>${d.start.slice(11)} bis ${d.end.slice(11)} Uhr${d.persons > 0 && h`<br>${people(d.persons)}`}</p>`;
+  if (d.status !== 'open') { box(h`<h2>${d.status === 'confirmed' ? 'Termin ist bestätigt' : 'Anfrage ist abgelehnt'}</h2>${info}<p class="mut">Diese Anfrage wurde bereits bearbeitet.</p>`); return; }
+  const btn = (act, text, main) => h`<button class="b ${main ? 'p' : 'o'}" data-do="settle" data-a="${act}" data-f="${d.conflict ? 1 : 0}">${text}</button>`;
+  const yes = btn('confirm', d.conflict ? 'Trotzdem bestätigen und eintragen' : 'Bestätigen und eintragen', !reject), no = btn('reject', 'Anfrage ablehnen', reject);
+  box(h`<h2>${reject ? 'Anfrage ablehnen?' : 'Termin bestätigen?'}</h2>${info}${d.conflict && h`<p class="note">Zu dieser Zeit gibt es auf dem Stand schon einen Termin.</p>`}${reject ? [no, yes] : [yes, no]}`);
+}
+A.settle = async d => {
+  let r; try { r = await api('POST', 'decision/' + d.a, { token: S.token, force: d.f === '1' }); } catch (e) { await decision(); $('.err').textContent = e.message; return; }
+  $('.login .col').innerHTML = h`<h2>${d.a === 'confirm' ? 'Termin bestätigt' : 'Anfrage abgelehnt'}</h2><p role="status">${d.a === 'confirm' && 'Der Termin steht jetzt im Kalender. '}${r.mail ? 'Die anfragende Person bekommt eine E-Mail.' : 'Es ist kein E-Mail-Versand eingerichtet.'}</p><a href="/intern">Zum internen Bereich</a>`;
+};
+
 /* ---------- Anmeldung ---------- */
 function login() {
   root.innerHTML = h`${head()}<main class="login"><form class="col" data-form="login"><h2>Anmelden</h2><label>E-Mail<input name="email" type="email" required autocomplete="username" autofocus></label><label>Passwort<input name="password" type="password" required autocomplete="current-password"></label><p class="err" role="alert"></p><button class="b p">Anmelden</button><a href="/">Zum öffentlichen Kalender</a></form></main>`;
@@ -432,7 +449,8 @@ F.privacy = async f => { const d = formData(f); await api('PUT', 'admin/privacy'
 (async () => {
   try { S.cfg = await api('GET', 'public/config'); } catch (e) { root.textContent = e.message; return; }
   document.title = S.cfg.org; S.month = S.cfg.today.slice(0, 7);
-  if (location.pathname === '/intern') {
+  if (location.pathname === '/anfrage') await decision();
+  else if (location.pathname === '/intern') {
     let me; try { me = (await api('GET', 'me')).me; } catch { login(); return; }
     enter(me);
   } else { S.stand = S.cfg.stands[0].id; S.reload = loadPublic; guarded(loadPublic, null, []); }
