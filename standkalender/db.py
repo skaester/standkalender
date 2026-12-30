@@ -1,0 +1,146 @@
+"""SQLite-Zugriff: eine Verbindung, durch ein Lock geschützt."""
+import contextlib
+import json
+import os
+import secrets
+import sqlite3
+import threading
+from pathlib import Path
+
+DATA = Path(os.environ.get("DATA_DIR", "/data"))
+SCHEMA_VERSION = 1
+
+SCHEMA = """
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE stands(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user', must_change INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
+  totp_secret TEXT, totp_on INTEGER NOT NULL DEFAULT 0, totp_step INTEGER NOT NULL DEFAULT 0,
+  recovery TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE devices(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, created TEXT NOT NULL, last_used TEXT);
+CREATE TABLE requests(id INTEGER PRIMARY KEY, stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE,
+  start TEXT NOT NULL, end TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', created TEXT NOT NULL, decided TEXT);
+CREATE TABLE events(id INTEGER PRIMARY KEY, stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE,
+  href TEXT NOT NULL, uid TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', start TEXT NOT NULL,
+  end TEXT NOT NULL, all_day INTEGER NOT NULL DEFAULT 0, recurring INTEGER NOT NULL DEFAULT 0, ical TEXT NOT NULL,
+  modified INTEGER NOT NULL, external INTEGER NOT NULL DEFAULT 0, UNIQUE(stand_id, href));
+CREATE INDEX events_time ON events(stand_id, start, end);
+CREATE TABLE day_status(stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE, date TEXT NOT NULL,
+  status TEXT NOT NULL, PRIMARY KEY(stand_id, date));
+CREATE TABLE outbox(id INTEGER PRIMARY KEY, rcpt TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0, next REAL NOT NULL DEFAULT 0);
+"""
+
+DAY = {"open": True, "from": "09:00", "to": "19:00"}
+DEFAULTS = {
+    "org": "Standkalender",
+    "hours": [dict(DAY) for _ in range(7)],
+    "max_days": 365,
+    "retention_days": 30,
+    "retention_rejected_days": 7,
+    "backup_time": "03:00",
+    "backup_keep": 14,
+    "smtp": {"host": "", "port": 587, "security": "starttls", "user": "", "password": "", "sender": ""},
+    "notify": [],  # weitere Empfänger zusätzlich zu allen Benutzern
+    "mail_error": "",
+    "imprint": "",
+    "privacy": "",
+    "last_backup": "",
+    "backup_error": "",
+}
+
+lock = threading.RLock()
+_conn = None
+_depth = 0
+
+
+def path():
+    return DATA / "standkalender.db"
+
+
+def conn():
+    global _conn
+    with lock:
+        if _conn is None:
+            DATA.mkdir(parents=True, exist_ok=True)
+            os.umask(0o077)
+            c = sqlite3.connect(path(), check_same_thread=False, isolation_level=None, timeout=15)
+            c.row_factory = sqlite3.Row
+            for p in ("journal_mode=WAL", "foreign_keys=ON", "secure_delete=ON", "synchronous=FULL"):
+                c.execute("PRAGMA " + p)
+            _conn = c
+            migrate()
+        return _conn
+
+
+def close():
+    global _conn
+    with lock:
+        if _conn:
+            _conn.close()
+        _conn = None
+
+
+def migrate():
+    """Hebt das Schema auf den aktuellen Stand. Neue Versionen ergänzen hier weitere Schritte."""
+    with tx():
+        v = _conn.execute("PRAGMA user_version").fetchone()[0]
+        if v > SCHEMA_VERSION:
+            raise RuntimeError("Die Datenbank stammt aus einer neueren Version.")
+        if v < 1:
+            for stmt in SCHEMA.split(";"):
+                if stmt.strip():
+                    _conn.execute(stmt)
+            _conn.execute("INSERT INTO stands(name, position) VALUES('Stand 1', 1)")
+            _conn.execute("INSERT INTO settings VALUES('secret', ?)", (json.dumps(secrets.token_hex(32)),))
+        _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+@contextlib.contextmanager
+def tx():
+    """Schreibtransaktion, verschachtelbar."""
+    global _depth
+    with lock:
+        c = conn()
+        if _depth == 0:
+            c.execute("BEGIN IMMEDIATE")
+        _depth += 1
+        try:
+            yield c
+        except BaseException:
+            _depth -= 1
+            if _depth == 0:
+                c.execute("ROLLBACK")
+            raise
+        else:
+            _depth -= 1
+            if _depth == 0:
+                c.execute("COMMIT")
+
+
+def all(sql, *args):
+    with lock:
+        return [dict(r) for r in conn().execute(sql, args)]
+
+
+def one(sql, *args):
+    with lock:
+        r = conn().execute(sql, args).fetchone()
+        return dict(r) if r else None
+
+
+def run(sql, *args):
+    with tx() as c:
+        return c.execute(sql, args)
+
+
+def get(key):
+    r = one("SELECT value FROM settings WHERE key=?", key)
+    return json.loads(r["value"]) if r else DEFAULTS.get(key)
+
+
+def put(key, value):
+    run("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, json.dumps(value))

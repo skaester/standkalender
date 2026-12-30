@@ -1,0 +1,926 @@
+"""Web-API und Auslieferung der Oberfläche."""
+import datetime as dt
+import functools
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+import pyotp
+import segno
+from argon2 import PasswordHasher
+from argon2.exceptions import Argon2Error, InvalidHashError
+from flask import Flask, g, jsonify, request, send_file, session
+from flask.sessions import SecureCookieSessionInterface
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.dispatcher import DispatcherMiddleware
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from . import backup, db, events, jobs
+
+PH = PasswordHasher()
+DUMMY = PH.hash("unbenutzt")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+PHONE = re.compile(r"\+?[0-9][0-9 ()/.-]{4,28}[0-9]")
+VERSION = (Path(__file__).parent.parent / "VERSION").read_text().strip()
+CONTROL = Path(os.environ.get("CONTROL_DIR", "/control"))
+BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
+STATUS = ("free", "partial", "full", "closed")
+WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+
+class Throttle:
+    """Zählt Fehlversuche im Arbeitsspeicher. Es werden keine IP-Adressen gespeichert."""
+
+    def __init__(self):
+        self.hits, self.lock = {}, threading.Lock()
+
+    def count(self, key, window):
+        with self.lock:
+            now = time.time()
+            if len(self.hits) > 5000:
+                self.hits = {k: v for k, v in self.hits.items() if v[-1] > now - 3600}
+            hits = [t for t in self.hits.get(key, []) if t > now - window]
+            return len(hits)
+
+    def blocked(self, key, limit=10, window=900):
+        return self.count(key, window) >= limit
+
+    def fail(self, key):
+        with self.lock:
+            self.hits[key] = self.hits.get(key, [])[-99:] + [time.time()]
+
+    def clear(self, key):
+        with self.lock:
+            self.hits.pop(key, None)
+
+
+throttle = Throttle()
+
+
+class Err(Exception):
+    def __init__(self, text, code=400, **extra):
+        self.text, self.code, self.extra = text, code, extra
+
+
+class Sessions(SecureCookieSessionInterface):
+    def get_cookie_secure(self, app):
+        return request.is_secure
+
+    def get_signing_serializer(self, app):
+        app.secret_key = db.get("secret")  # wechselt nach dem Einspielen eines Backups
+        return super().get_signing_serializer(app)
+
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.session_interface = Sessions()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_NAME="sk",
+                  PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=12), MAX_CONTENT_LENGTH=1_000_000)
+app.json.sort_keys = False
+
+
+def new_password():
+    abc = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(abc) for _ in range(5)) for _ in range(4))
+
+
+def body():
+    d = request.get_json(silent=True)
+    if not isinstance(d, dict):
+        raise Err("Ungültige Anfrage.")
+    return d
+
+
+def text(d, key, label, limit=200, need=True):
+    v = d.get(key, "")
+    if not isinstance(v, str) or len(v) > limit:
+        raise Err(f"{label} ist ungültig.")
+    v = v.replace("\r\n", "\n").strip()
+    if key not in ("note", "message", "imprint", "privacy"):
+        v = re.sub(r"[\x00-\x1f\x7f]+", " ", v)
+    if need and not v:
+        raise Err(f"{label} fehlt.")
+    return v
+
+
+def email(v):
+    v = v.strip().lower() if isinstance(v, str) else ""
+    if not EMAIL.fullmatch(v):
+        raise Err("Bitte eine gültige E-Mail-Adresse eingeben.")
+    return v
+
+
+def date(v):
+    try:
+        d = dt.date.fromisoformat(v)
+    except (TypeError, ValueError):
+        raise Err("Ungültiges Datum.") from None
+    if not 2000 <= d.year <= 2100:
+        raise Err("Ungültiges Datum.")
+    return d
+
+
+def span(d):
+    try:
+        s, e = (dt.datetime.strptime(d.get(k) or "", events.FMT) for k in ("start", "end"))
+    except (TypeError, ValueError):
+        raise Err("Ungültige Uhrzeit.") from None
+    date(s.date().isoformat())
+    if e <= s:
+        raise Err("Das Ende muss nach dem Beginn liegen.")
+    if e - s > dt.timedelta(days=60):
+        raise Err("Der Termin ist zu lang.")
+    return s, e
+
+
+def number(d, key, lo, hi, label):
+    v = d.get(key)
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise Err(f"{label}: bitte eine Zahl von {lo} bis {hi} eingeben.")
+    return v
+
+
+def stand(sid, active=False):
+    r = db.one("SELECT * FROM stands WHERE id=?", sid) if isinstance(sid, int) else None
+    if not r or (active and not r["active"]):
+        raise Err("Stand nicht gefunden.", 404)
+    return r
+
+
+def fetch(table, rid):
+    r = db.one(f"SELECT * FROM {table} WHERE id=?", rid)
+    if not r:
+        raise Err("Nicht gefunden.", 404)
+    return r
+
+
+def need(role="user", fresh=False):
+    """Verlangt eine Anmeldung. fresh=True erlaubt auch Konten, die ihr Startpasswort noch ändern müssen."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*a, **k):
+            u = db.one("SELECT * FROM users WHERE id=?", session.get("uid", 0))
+            if not u or u["version"] != session.get("v"):
+                if "uid" in session:  # eine halb fertige 2FA-Anmeldung bleibt bestehen
+                    session.clear()
+                raise Err("Bitte anmelden.", 401)
+            if u["must_change"] and not fresh:
+                raise Err("Bitte zuerst das Passwort ändern.", 403)
+            if role == "admin" and u["role"] != "admin":
+                raise Err("Dafür fehlen dir die Rechte.", 403)
+            g.user = u
+            return fn(*a, **k)
+        return inner
+    return deco
+
+
+def check_password(user, pw):
+    try:
+        return PH.verify(user["password"] if user else DUMMY, pw if isinstance(pw, str) else "") and bool(user)
+    except (Argon2Error, InvalidHashError):
+        return False
+
+
+def confirm_password(pw):
+    key = f"pw:{g.user['id']}"
+    if throttle.blocked(key):
+        raise Err("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", 429)
+    if not check_password(g.user, pw):
+        throttle.fail(key)
+        raise Err("Das Passwort ist falsch.")
+
+
+def check_totp(user, code):
+    """Akzeptiert den Code der App (einmalig) oder einen Wiederherstellungscode."""
+    code = re.sub(r"[\s-]", "", code if isinstance(code, str) else "").lower()
+    with db.tx():
+        user = db.one("SELECT * FROM users WHERE id=?", user["id"])
+        step = int(time.time()) // 30
+        if re.fullmatch(r"\d{6}", code):
+            for s in (step - 1, step, step + 1):
+                if s > user["totp_step"] and secrets.compare_digest(pyotp.TOTP(user["totp_secret"]).at(s * 30), code):
+                    db.run("UPDATE users SET totp_step=? WHERE id=?", s, user["id"])
+                    return True
+        elif code:
+            for h in json.loads(user["recovery"]):
+                if h == recovery_hash(user, code):
+                    rest = [x for x in json.loads(user["recovery"]) if x != h]
+                    db.run("UPDATE users SET recovery=? WHERE id=?", json.dumps(rest), user["id"])
+                    return True
+    return False
+
+
+def recovery_hash(user, code):
+    return hashlib.sha256(f"{user['id']}:{code}".encode()).hexdigest()
+
+
+def login_session(user):
+    session.clear()
+    session.permanent = True
+    session.update(uid=user["id"], v=user["version"])
+
+
+def me(u):
+    return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
+            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"]))}
+
+
+def ok(**k):
+    return jsonify({"ok": True, **k})
+
+
+@app.before_request
+def guard():
+    # Eigener Header: Fremde Webseiten können ihn ohne CORS-Freigabe nicht senden.
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("X-Standkalender") != "1":
+        raise Err("Ungültige Anfrage.", 403)
+
+
+@app.after_request
+def headers(r):
+    r.headers.update({
+        "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                   "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()"})
+    if request.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"
+    elif not request.path.startswith("/static/fonts/"):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
+@app.errorhandler(Err)
+def on_err(e):
+    return jsonify({"error": e.text, **e.extra}), e.code
+
+
+@app.errorhandler(ValueError)
+def on_value(e):
+    app.logger.info("Abgelehnt: %s", e)
+    return jsonify({"error": str(e)}), 400
+
+
+@app.errorhandler(HTTPException)
+def on_http(e):
+    names = {404: "Nicht gefunden.", 405: "Nicht erlaubt.", 413: "Die Datei ist zu groß."}
+    return jsonify({"error": names.get(e.code, "Ungültige Anfrage.")}), e.code
+
+
+@app.errorhandler(Exception)
+def on_crash(e):
+    app.logger.exception("Interner Fehler")
+    return jsonify({"error": "Interner Fehler. Details stehen im Protokoll des Containers."}), 500
+
+
+# --- Seiten ---------------------------------------------------------------------------------------------------------
+
+@app.get("/")
+@app.get("/intern")
+def index():
+    return app.send_static_file("index.html")
+
+
+@app.get("/healthz")
+def health():
+    db.one("SELECT 1")
+    return ok(version=VERSION)
+
+
+@app.route("/.well-known/caldav", methods=["GET", "HEAD", "OPTIONS", "PROPFIND"])
+def wellknown():
+    return "", 301, {"Location": "/dav/"}
+
+
+# --- Öffentlich -----------------------------------------------------------------------------------------------------
+
+def stands_public():
+    return db.all("SELECT id, name FROM stands WHERE active=1 ORDER BY position, id")
+
+
+@app.get("/api/public/config")
+def public_config():
+    today = events.now().date()
+    return ok(org=db.get("org"), stands=stands_public(), hours=db.get("hours"), today=today.isoformat(),
+              last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
+              privacy=db.get("privacy") or default_privacy())
+
+
+def default_privacy():
+    return (f"Welche Daten wir verarbeiten\nBei einer Terminanfrage speichern wir Name, E-Mail-Adresse, Telefonnummer, "
+            f"Wunschtermin und deine Nachricht. Wir nutzen sie nur, um die Anfrage zu bearbeiten.\n\n"
+            f"Wie lange wir sie speichern\nKontaktdaten löschen wir {db.get('retention_days')} Tage nach dem Termin, "
+            f"abgelehnte Anfragen nach {db.get('retention_rejected_days')} Tagen. In verschlüsselten Backups können sie "
+            f"bis zu deren Löschung enthalten sein.\n\nWas öffentlich ist\nDer öffentliche Kalender zeigt nur, ob ein "
+            f"Stand frei, teilweise belegt oder ausgebucht ist.\n\nCookies und Dienste\nWir setzen kein Tracking ein und "
+            f"laden keine Inhalte von anderen Anbietern. Ein Cookie wird nur bei der internen Anmeldung gesetzt.\n\n"
+            f"Deine Rechte\nDu kannst Auskunft, Berichtigung und Löschung deiner Daten verlangen und dich bei einer "
+            f"Datenschutzaufsichtsbehörde beschweren.")
+
+
+def month_arg():
+    m = request.args.get("month", "")
+    first = date(m + "-01" if re.fullmatch(r"\d{4}-\d{2}", m) else "")
+    return first - dt.timedelta(days=first.weekday()), 42
+
+
+@app.get("/api/public/month")
+def public_month():
+    s = stand(request.args.get("stand", type=int), active=True)
+    first, count = month_arg()
+    # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
+    return ok(days={d: v["status"] for d, v in events.days([s["id"]], first, count)[s["id"]].items()})
+
+
+@app.post("/api/public/requests")
+def public_request():
+    d = body()
+    if d.get("website"):  # unsichtbares Feld, das nur Bots ausfüllen
+        return ok()
+    ip = "req:" + (request.remote_addr or "")
+    if throttle.blocked(ip, 5, 3600) or throttle.blocked("req", 60, 3600):
+        raise Err("Zu viele Anfragen. Bitte später erneut versuchen.", 429)
+    s = stand(d.get("stand"), active=True)
+    start, end = span(d)
+    name, message = text(d, "name", "Name", 100), text(d, "message", "Nachricht", 1000, need=False)
+    mail = email(d.get("email"))
+    phone = text(d, "phone", "Telefonnummer", 30)
+    if not PHONE.fullmatch(phone):
+        raise Err("Bitte eine gültige Telefonnummer eingeben.")
+    if d.get("consent") is not True:
+        raise Err("Bitte der Speicherung deiner Angaben zustimmen.")
+    now, day = events.now(), start.date()
+    if start <= now or day > now.date() + dt.timedelta(days=db.get("max_days")):
+        raise Err("Dieser Zeitraum kann nicht angefragt werden.")
+    if events.days([s["id"]], day, 1)[s["id"]][day.isoformat()]["status"] not in ("free", "partial"):
+        raise Err("Dieser Tag kann nicht mehr angefragt werden.", 409)
+    _, lo, hi = events.day_hours(day)
+    if start < lo or end > hi:
+        raise Err(f"Bitte eine Zeit zwischen {lo:%H:%M} und {hi:%H:%M} Uhr wählen.")
+    throttle.fail(ip)
+    throttle.fail("req")
+    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created) VALUES(?,?,?,?,?,?,?,?)", s["id"],
+           start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT))
+    # Kontaktdaten stehen absichtlich nicht in der Benachrichtigung.
+    link = f"\n\nAnfrage öffnen: {BASE_URL}/intern#anfragen" if BASE_URL else "\n\nDetails stehen im internen Bereich."
+    for r in recipients():
+        jobs.queue(r, f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}",
+                   f"Es gibt eine neue Terminanfrage.\n\n{when(s, start, end)}{link}\n")
+    return ok()
+
+
+def recipients():
+    return sorted({u["email"] for u in db.all("SELECT email FROM users")} | set(db.get("notify")))
+
+
+def when(s, start, end):
+    return f"{s['name']}\n{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}, {start:%H:%M} bis {end:%H:%M} Uhr"
+
+
+# --- Anmeldung und Konto --------------------------------------------------------------------------------------------
+
+@app.post("/api/login")
+def login():
+    d = body()
+    mail = str(d.get("email", "")).strip().lower()[:200]
+    keys = [f"login:{mail}:{request.remote_addr}", f"login:{mail}", f"login:{request.remote_addr}"]
+    if any(throttle.blocked(k, n) for k, n in zip(keys, (5, 30, 30))):
+        raise Err("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", 429)
+    u = db.one("SELECT * FROM users WHERE email=?", mail)
+    if not check_password(u, d.get("password")):
+        for k in keys:
+            throttle.fail(k)
+        raise Err("E-Mail oder Passwort ist falsch.", 401)
+    throttle.clear(keys[0])
+    if u["totp_on"]:
+        session.clear()
+        session.update(pending=u["id"], v=u["version"], t=int(time.time()))
+        return ok(totp=True)
+    login_session(u)
+    return ok(me=me(u))
+
+
+@app.post("/api/login/totp")
+def login_totp():
+    u = db.one("SELECT * FROM users WHERE id=?", session.get("pending", 0))
+    if not u or u["version"] != session.get("v") or time.time() - session.get("t", 0) > 600:
+        session.clear()
+        raise Err("Die Anmeldung ist abgelaufen. Bitte erneut anmelden.", 401, restart=True)
+    key = f"totp:{u['id']}"
+    if throttle.blocked(key, 6):
+        raise Err("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", 429)
+    if not check_totp(u, body().get("code")):
+        throttle.fail(key)
+        raise Err("Der Code ist falsch oder wurde schon verwendet.")
+    throttle.clear(key)
+    login_session(u)
+    return ok(me=me(db.one("SELECT * FROM users WHERE id=?", u["id"])))
+
+
+@app.post("/api/logout")
+def logout():
+    session.clear()
+    return ok()
+
+
+@app.get("/api/me")
+@need(fresh=True)
+def get_me():
+    return ok(me=me(g.user))
+
+
+@app.post("/api/me/password")
+@need(fresh=True)
+def set_password():
+    d = body()
+    confirm_password(d.get("old"))
+    new = d.get("new")
+    if not isinstance(new, str) or not 10 <= len(new) <= 200:
+        raise Err("Das neue Passwort braucht mindestens 10 Zeichen.")
+    if new == d.get("old"):
+        raise Err("Bitte ein anderes Passwort wählen.")
+    db.run("UPDATE users SET password=?, must_change=0, version=version+1 WHERE id=?", PH.hash(new), g.user["id"])
+    u = db.one("SELECT * FROM users WHERE id=?", g.user["id"])
+    login_session(u)
+    return ok(me=me(u))
+
+
+@app.post("/api/me/totp/start")
+@need()
+def totp_start():
+    if g.user["totp_on"]:
+        raise Err("2FA ist bereits aktiv.")
+    confirm_password(body().get("password"))
+    secret = pyotp.random_base32()
+    db.run("UPDATE users SET totp_secret=?, totp_step=0 WHERE id=?", secret, g.user["id"])
+    uri = pyotp.TOTP(secret).provisioning_uri(g.user["email"], issuer_name=db.get("org"))
+    return ok(secret=secret, qr=segno.make(uri, micro=False).svg_data_uri(scale=5, border=3, light="#fff"))
+
+
+@app.post("/api/me/totp/confirm")
+@need()
+def totp_confirm():
+    key = f"totp:{g.user['id']}"
+    if throttle.blocked(key, 6):
+        raise Err("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", 429)
+    if g.user["totp_on"] or not g.user["totp_secret"] or not check_totp(g.user | {"recovery": "[]"}, body().get("code")):
+        throttle.fail(key)
+        raise Err("Der Code ist falsch. Stimmt die Uhrzeit auf deinem Handy?")
+    codes = [secrets.token_hex(5) for _ in range(8)]
+    db.run("UPDATE users SET totp_on=1, recovery=?, version=version+1 WHERE id=?",
+           json.dumps([recovery_hash(g.user, c) for c in codes]), g.user["id"])
+    login_session(db.one("SELECT * FROM users WHERE id=?", g.user["id"]))
+    return ok(codes=[c[:5] + "-" + c[5:] for c in codes])
+
+
+@app.post("/api/me/totp/off")
+@need()
+def totp_off():
+    confirm_password(body().get("password"))
+    db.run("UPDATE users SET totp_on=0, totp_secret=NULL, recovery='[]' WHERE id=?", g.user["id"])
+    return ok()
+
+
+# --- Kalender -------------------------------------------------------------------------------------------------------
+
+@app.get("/api/calendar")
+@need()
+def calendar():
+    stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
+    first, count = month_arg()
+    begin = dt.datetime.combine(first, dt.time())
+    ids = [s["id"] for s in stands]
+    return ok(stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
+              events=events.between(ids, begin, begin + dt.timedelta(days=count)), today=events.now().date().isoformat(),
+              open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"])
+
+
+@app.put("/api/day")
+@need()
+def set_day():
+    d = body()
+    day, status = date(d.get("date")).isoformat(), d.get("status")
+    if status is not None and status not in STATUS:
+        raise Err("Ungültiger Status.")
+    ids = d.get("stands")
+    if not isinstance(ids, list) or not ids:
+        raise Err("Stand fehlt.")
+    with db.tx():
+        for sid in ids:
+            stand(sid)
+            db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
+            if status:
+                db.run("INSERT INTO day_status VALUES(?,?,?)", sid, day, status)
+    return ok()
+
+
+def clash(sid, start, end, force, skip=None):
+    found = events.between([sid], start, end, skip)
+    if found and force is not True:
+        raise Err("Zu dieser Zeit ist der Stand schon belegt.", 409, conflicts=[
+            {k: e[k] for k in ("title", "start", "end")} for e in found[:5]])
+
+
+@app.post("/api/events")
+@need()
+def add_event():
+    d = body()
+    s = stand(d.get("stand"))
+    start, end = span(d)
+    title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
+    repeat, until = d.get("repeat") or None, None
+    if repeat:
+        repeat, until = number(d, "repeat", 1, 4, "Wiederholung"), date(d.get("until"))
+        if not start.date() < until <= start.date() + dt.timedelta(days=1100):
+            raise Err("Bitte ein Enddatum innerhalb von drei Jahren wählen.")
+    with db.tx():
+        at = (start, end)
+        while at[0].date() <= (until or start.date()):
+            clash(s["id"], *at, d.get("force"))
+            if not repeat:
+                break
+            at = tuple(x + dt.timedelta(weeks=repeat) for x in at)
+        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until))
+
+
+@app.put("/api/events/<int:eid>")
+@need()
+def edit_event(eid):
+    d, e = body(), fetch("events", eid)
+    if e["recurring"]:
+        raise Err("Serien bitte in der Kalender-App ändern oder hier löschen und neu anlegen.")
+    s = stand(d.get("stand"))
+    start, end = span(d)
+    title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
+    with db.tx():
+        clash(s["id"], start, end, d.get("force"), skip=eid)
+        cal = events.build(title, note, start, end, old=e["ical"])
+        if s["id"] != e["stand_id"]:
+            db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
+        events.save(s["id"], e["href"], cal)
+    return ok()
+
+
+@app.delete("/api/events/<int:eid>")
+@need()
+def del_event(eid):
+    fetch("events", eid)
+    db.run("DELETE FROM events WHERE id=?", eid)
+    return ok()
+
+
+@app.post("/api/stands/<int:sid>/ics")
+@need()
+def ics_in(sid):
+    stand(sid)
+    done, skipped = events.import_ics(sid, request.get_data())
+    return ok(done=done, skipped=skipped)
+
+
+@app.get("/api/stands/<int:sid>/ics")
+@need()
+def ics_out(sid):
+    return send_file(io.BytesIO(events.export_ics(stand(sid)["id"])), "text/calendar", True, f"stand-{sid}.ics")
+
+
+# --- Anfragen -------------------------------------------------------------------------------------------------------
+
+@app.get("/api/requests")
+@need()
+def requests_list():
+    rows = db.all("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id "
+                  "ORDER BY r.status<>'open', r.start")
+    for r in rows:
+        if r["status"] == "open":
+            at = [dt.datetime.fromisoformat(r[k]) for k in ("start", "end")]
+            r["conflicts"] = [{k: e[k] for k in ("title", "start", "end")} for e in events.between([r["stand_id"]], *at)]
+    return ok(requests=rows)
+
+
+@app.post("/api/requests/<int:rid>/<action>")
+@need()
+def decide(rid, action):
+    if action not in ("confirm", "reject"):
+        raise Err("Nicht gefunden.", 404)
+    d = body()
+    with db.tx():
+        r = fetch("requests", rid)
+        if r["status"] != "open":
+            raise Err("Diese Anfrage wurde schon bearbeitet.", 409)
+        start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
+        if action == "confirm":
+            clash(r["stand_id"], start, end, d.get("force"))
+            # Nur der Name gelangt in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
+            events.create(r["stand_id"], r["name"], "", start, end, external=1)
+        db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
+               events.now().strftime(events.FMT), rid)
+    org, info = db.get("org"), when(stand(r["stand_id"]), start, end)
+    if action == "confirm":
+        jobs.queue(r["email"], f"Termin bestätigt: {start:%d.%m.%Y}",
+                   f"Guten Tag {r['name']},\n\ndein Termin ist bestätigt.\n\n{info}\n\n{org}\n")
+    else:
+        jobs.queue(r["email"], f"Terminanfrage für den {start:%d.%m.%Y}",
+                   f"Guten Tag {r['name']},\n\nleider können wir diesen Termin nicht anbieten.\n\n{info}\n\n{org}\n")
+    return ok(mail=bool(db.get("smtp")["host"]))
+
+
+@app.delete("/api/requests/<int:rid>")
+@need()
+def del_request(rid):
+    fetch("requests", rid)
+    db.run("DELETE FROM requests WHERE id=?", rid)
+    return ok()
+
+
+# --- Geräte ---------------------------------------------------------------------------------------------------------
+
+@app.get("/api/devices")
+@need()
+def devices():
+    return ok(url=(BASE_URL or request.url_root.rstrip("/")) + "/dav/", stands=stands_public(),
+              devices=db.all("SELECT id, name, created, last_used FROM devices WHERE user_id=? ORDER BY id", g.user["id"]))
+
+
+@app.post("/api/devices")
+@need()
+def add_device():
+    from .dav import device_hash
+    name, pw = text(body(), "name", "Gerätename", 60), new_password()
+    db.run("INSERT INTO devices(user_id,name,hash,created) VALUES(?,?,?,?)", g.user["id"], name, device_hash(pw),
+           events.now().strftime(events.FMT))
+    return ok(password=pw)
+
+
+@app.delete("/api/devices/<int:did>")
+@need()
+def del_device(did):
+    db.run("DELETE FROM devices WHERE id=? AND user_id=?", did, g.user["id"])
+    return ok()
+
+
+# --- Verwaltung -----------------------------------------------------------------------------------------------------
+
+@app.get("/api/admin/stands")
+@need("admin")
+def admin_stands():
+    return ok(stands=db.all("SELECT s.*, (SELECT count(*) FROM events e WHERE e.stand_id=s.id) events "
+                            "FROM stands s ORDER BY position, id"),
+              **{k: db.get(k) for k in ("org", "hours", "max_days")})
+
+
+@app.put("/api/admin/stands")
+@need("admin")
+def save_stands():
+    """Speichert die ganze Liste. Fehlende Stände werden gelöscht, wenn confirm_delete sie nennt."""
+    rows = body().get("stands")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50 or not all(isinstance(r, dict) for r in rows):
+        raise Err("Es muss 1 bis 50 Stände geben.")
+    if not any(r.get("active") for r in rows):
+        raise Err("Mindestens ein Stand muss aktiv sein.")
+    names = [text(r, "name", "Name des Standes", 60) for r in rows]
+    if len(set(names)) != len(names):
+        raise Err("Jeder Stand braucht einen eigenen Namen.")
+    with db.tx():
+        gone = {s["id"] for s in db.all("SELECT id FROM stands")} - {r.get("id") for r in rows}
+        if gone - set(body().get("confirm_delete") or []):
+            raise Err("Die Liste wurde zwischenzeitlich geändert. Bitte neu laden.", 409)
+        for sid in gone:
+            db.run("DELETE FROM stands WHERE id=?", sid)
+        for i, (r, n) in enumerate(zip(rows, names)):
+            if r.get("id") is None:
+                db.run("INSERT INTO stands(name, position, active) VALUES(?,?,?)", n, i, int(bool(r.get("active"))))
+            else:
+                stand(r["id"])
+                db.run("UPDATE stands SET name=?, position=?, active=? WHERE id=?", n, i, int(bool(r.get("active"))), r["id"])
+    return ok()
+
+
+@app.put("/api/admin/booking")
+@need("admin")
+def save_booking():
+    d = body()
+    org, days = text(d, "org", "Name", 80), number(d, "max_days", 1, 1095, "Tage im Voraus")
+    hours = d.get("hours")
+    try:
+        assert len(hours) == 7
+        clean = []
+        for h in hours:
+            a, b = (dt.time.fromisoformat(h[k]).strftime("%H:%M") for k in ("from", "to"))
+            assert a < b
+            clean.append({"open": h["open"] is True, "from": a, "to": b})
+    except (AssertionError, KeyError, TypeError, ValueError):
+        raise Err("Bitte die Öffnungszeiten prüfen. Das Ende muss nach dem Beginn liegen.") from None
+    with db.tx():
+        db.put("org", org)
+        db.put("max_days", days)
+        db.put("hours", clean)
+    return ok()
+
+
+@app.get("/api/admin/users")
+@need("admin")
+def users():
+    return ok(users=[me(u) for u in db.all("SELECT * FROM users ORDER BY name")])
+
+
+@app.post("/api/admin/users")
+@need("admin")
+def add_user():
+    d = body()
+    mail, name, pw = email(d.get("email")), text(d, "name", "Name", 80), new_password()
+    if db.one("SELECT 1 FROM users WHERE email=?", mail):
+        raise Err("Diese E-Mail-Adresse gibt es schon.")
+    db.run("INSERT INTO users(email,name,password,role,must_change) VALUES(?,?,?,?,1)", mail, name, PH.hash(pw),
+           "admin" if d.get("role") == "admin" else "user")
+    return ok(password=pw)
+
+
+def other(uid):
+    if uid == g.user["id"]:
+        raise Err("Das eigene Konto kannst du hier nicht ändern.")
+    return fetch("users", uid)
+
+
+@app.post("/api/admin/users/<int:uid>/<action>")
+@need("admin")
+def user_action(uid, action):
+    other(uid)
+    if action == "password":
+        pw = new_password()
+        db.run("UPDATE users SET password=?, must_change=1, version=version+1 WHERE id=?", PH.hash(pw), uid)
+        return ok(password=pw)
+    if action == "totp":
+        db.run("UPDATE users SET totp_on=0, totp_secret=NULL, recovery='[]', version=version+1 WHERE id=?", uid)
+    elif action == "role":
+        db.run("UPDATE users SET role=CASE role WHEN 'admin' THEN 'user' ELSE 'admin' END WHERE id=?", uid)
+    else:
+        raise Err("Nicht gefunden.", 404)
+    return ok()
+
+
+@app.delete("/api/admin/users/<int:uid>")
+@need("admin")
+def del_user(uid):
+    other(uid)
+    db.run("DELETE FROM users WHERE id=?", uid)
+    return ok()
+
+
+@app.get("/api/admin/system")
+@need("admin")
+def system():
+    s = db.get("smtp")
+    return ok(smtp=s | {"password": "", "has_password": bool(s["password"])}, notify=db.get("notify"),
+              users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
+              backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
+              **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep",
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy")})
+
+
+@app.put("/api/admin/mail")
+@need("admin")
+def save_mail():
+    d = body()
+    notify = d.get("notify")
+    if not isinstance(notify, list) or len(notify) > 50:
+        raise Err("Die Liste der Empfänger ist ungültig.")
+    notify = sorted({email(x) for x in notify})
+    s = {"host": text(d, "host", "SMTP-Server", need=False), "user": text(d, "user", "Benutzername", need=False),
+         "port": number(d, "port", 1, 65535, "Port"), "security": d.get("security"), "sender": "", "password": ""}
+    if s["security"] not in ("starttls", "ssl", "none"):
+        raise Err("Ungültige Verschlüsselung.")
+    if s["host"]:
+        s["sender"] = email(d.get("sender"))
+    old = db.get("smtp")
+    if d.get("password"):
+        s["password"] = str(d["password"])[:500]
+    elif s["user"] and (s["host"], s["user"]) == (old["host"], old["user"]):
+        s["password"] = old["password"]  # nie an einen anderen Server weitergeben
+    with db.tx():
+        db.put("smtp", s)
+        db.put("notify", notify)
+        db.put("mail_error", "")
+    return ok()
+
+
+@app.post("/api/admin/mail/test")
+@need("admin")
+def test_mail():
+    if not db.get("smtp")["host"]:
+        raise Err("Bitte zuerst den SMTP-Server speichern.")
+    try:
+        jobs.deliver(g.user["email"], "Testmail vom Standkalender", "Der E-Mail-Versand funktioniert.\n")
+    except Exception as e:
+        raise Err(f"Der Versand ist fehlgeschlagen: {type(e).__name__}: {str(e)[:200]}") from e
+    return ok(to=g.user["email"])
+
+
+@app.put("/api/admin/privacy")
+@need("admin")
+def save_privacy():
+    d = body()
+    vals = {"retention_days": number(d, "retention_days", 0, 3650, "Kontaktdaten löschen"),
+            "retention_rejected_days": number(d, "retention_rejected_days", 0, 3650, "Abgelehnte Anfragen löschen"),
+            "imprint": text(d, "imprint", "Impressum", 10000, False), "privacy": text(d, "privacy", "Datenschutz", 30000, False)}
+    if vals["privacy"] == default_privacy():
+        vals["privacy"] = ""
+    with db.tx():
+        for k, v in vals.items():
+            db.put(k, v)
+    jobs.wake.set()
+    return ok()
+
+
+@app.put("/api/admin/backup")
+@need("admin")
+def save_backup():
+    d = body()
+    keep = number(d, "keep", 1, 365, "Aufbewahrung")
+    try:
+        at = dt.time.fromisoformat(d.get("time")).strftime("%H:%M")
+    except (TypeError, ValueError):
+        raise Err("Ungültige Uhrzeit.") from None
+    pw = d.get("password")
+    if pw and (not isinstance(pw, str) or not 10 <= len(pw) <= 200):
+        raise Err("Das Backup-Passwort braucht mindestens 10 Zeichen.")
+    with db.tx():
+        db.put("backup_keep", keep)
+        db.put("backup_time", at)
+        if pw:
+            backup.set_password(pw)
+    return ok()
+
+
+@app.post("/api/admin/backups")
+@need("admin")
+def make_backup():
+    return ok(name=backup.create())
+
+
+@app.get("/api/admin/backups/<name>")
+@need("admin")
+def get_backup(name):
+    return send_file(backup.file(name), "application/octet-stream", True, name)
+
+
+@app.delete("/api/admin/backups/<name>")
+@need("admin")
+def del_backup(name):
+    backup.file(name).unlink()
+    return ok()
+
+
+@app.post("/api/admin/restore")
+@need("admin")
+def restore():
+    request.max_content_length = 64_000_000
+    up, name = request.files.get("file"), request.form.get("name", "")
+    blob = up.read() if up else backup.file(name).read_bytes()
+    backup.restore(blob, request.form.get("password", ""))
+    jobs.wake.set()
+    session.clear()
+    return ok()
+
+
+def update_state():
+    """Den Zustand schreibt das Hilfsprogramm außerhalb des Containers, die Anwendung liest ihn nur."""
+    state = {"installed": VERSION, "available": "", "changelog": "", "state": "", "message": "", "checked": ""}
+    try:
+        raw = json.loads((CONTROL / "status" / "status.json").read_text())
+        state |= {k: str(raw.get(k, "")) for k in state if k != "installed"}
+    except (OSError, ValueError, AttributeError):
+        pass
+    folder = CONTROL / "request"
+    state["possible"] = folder.is_dir() and os.access(folder, os.W_OK)
+    state["pending"] = any((folder / n).exists() for n in ("check", "update"))
+    return state
+
+
+@app.get("/api/admin/update")
+@need("admin")
+def get_update():
+    return ok(**update_state())
+
+
+@app.post("/api/admin/update/<action>")
+@need("admin")
+def ask_update(action):
+    if action not in ("check", "update"):
+        raise Err("Nicht gefunden.", 404)
+    if not update_state()["possible"]:
+        raise Err("Updates sind in dieser Installation nicht eingerichtet.")
+    (CONTROL / "request" / action).touch()
+    return ok()
+
+
+def wsgi():
+    from .dav import application
+    out = DispatcherMiddleware(app, {"/dav": application(throttle)})
+    if os.environ.get("TRUST_PROXY") == "1":
+        out = ProxyFix(out, x_for=1, x_proto=1, x_host=1)
+    return out

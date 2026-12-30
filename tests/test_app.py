@@ -1,0 +1,266 @@
+import datetime as dt
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+
+import pyotp
+import pytest
+
+os.environ.update(DATA_DIR=tempfile.mkdtemp(), CONTROL_DIR=tempfile.mkdtemp(), TZ="Europe/Berlin", TRUST_PROXY="1",
+                  BASE_URL="https://kalender.example.org")
+os.mkdir(os.environ["CONTROL_DIR"] + "/request")
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+from werkzeug.test import Client  # noqa: E402
+
+from standkalender import backup, db, events, jobs, web  # noqa: E402
+
+WSGI = web.wsgi()
+PW = "ein-langes-passwort"
+
+
+class C(Client):
+    def __init__(self):
+        super().__init__(WSGI)
+
+    def api(self, method, url, body=None, code=200, **kw):
+        r = self.open("/api/" + url, method=method, json=body, headers={"X-Standkalender": "1"}, **kw)
+        assert r.status_code == code, r.text
+        return r.json
+
+
+def user(mail="admin@example.org", role="admin"):
+    db.run("INSERT INTO users(email,name,password,role) VALUES(?,?,?,?)", mail, "A", web.PH.hash(PW), role)
+    c = C()
+    c.api("POST", "login", {"email": mail, "password": PW})
+    return c
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    db.close()
+    for f in db.DATA.rglob("*"):
+        if f.is_file():
+            f.unlink()
+    web.throttle.hits.clear()
+
+
+def monday():
+    d = events.now().date() + dt.timedelta(days=7)
+    return d + dt.timedelta(days=-d.weekday() + 7)
+
+
+def req(day, **kw):
+    return {"stand": 1, "start": f"{day}T10:00", "end": f"{day}T12:00", "name": "Max Muster", "email": "max@example.org",
+            "phone": "+49 151 5550142", "message": "Hallo", "consent": True} | kw
+
+
+def pub(day, stand=1):
+    return C().api("GET", f"public/month?stand={stand}&month={str(day)[:7]}")["days"][str(day)]
+
+
+def ev(day, a="10:00", b="12:00", **kw):
+    return {"stand": 1, "title": "Geheim", "note": "", "start": f"{day}T{a}", "end": f"{day}T{b}"} | kw
+
+
+def test_public_shows_only_status():
+    a, day = user(), monday()
+    a.api("POST", "events", ev(day))
+    r = C().open(f"/api/public/month?stand=1&month={str(day)[:7]}")
+    assert r.json["days"][str(day)] == "partial"
+    assert "Geheim" not in r.text and set(map(type, r.json["days"].values())) == {str}
+    for url in ("calendar?month=2027-01", "requests", "devices", "admin/system", "admin/users", "stands/1/ics"):
+        C().api("GET", url, code=401)
+
+
+def test_status_rules():
+    a, day = user(), monday()
+    assert pub(day) == "free"
+    a.api("POST", "events", ev(day, "09:00", "19:00"))
+    assert pub(day) == "full"
+    a.api("PUT", "day", {"date": str(day), "stands": [1], "status": "free"})
+    assert pub(day) == "free"
+    a.api("PUT", "day", {"date": str(day), "stands": [1], "status": "full"})
+    C().api("POST", "public/requests", req(day), code=409)
+    a.api("PUT", "day", {"date": str(day), "stands": [1], "status": None})
+    assert pub(day) == "full"
+
+
+def test_weekdays_configurable():
+    a, day = user(), monday()
+    hours = [{"open": i != 0, "from": "10:00", "to": "18:00"} for i in range(7)]
+    a.api("PUT", "admin/booking", {"org": "Verein", "max_days": 100, "hours": hours})
+    assert pub(day) == "closed" and pub(day + dt.timedelta(days=1)) == "free"
+    C().api("POST", "public/requests", req(day), code=409)
+    C().api("POST", "public/requests", req(day + dt.timedelta(days=1), start=f"{day + dt.timedelta(days=1)}T09:00"), code=400)
+    hours[2]["to"] = "09:00"
+    a.api("PUT", "admin/booking", {"org": "Verein", "max_days": 100, "hours": hours}, code=400)
+
+
+def test_stands_configurable():
+    a, day = user(), monday()
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "25 m", "active": True}, {"name": "50 m", "active": True}]})
+    a.api("POST", "events", ev(day, stand=2))
+    assert (pub(day, 1), pub(day, 2)) == ("free", "partial")
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "25 m", "active": True}]}, code=409)
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "25 m", "active": True}], "confirm_delete": [2]})
+    assert db.all("SELECT * FROM events") == []
+
+
+def test_request_flow_and_recipients(monkeypatch):
+    a, day = user(), monday()
+    user("zwei@example.org", "user")
+    a.api("PUT", "admin/mail", {"host": "smtp.example.org", "port": 587, "security": "starttls", "user": "u",
+                                "password": "p", "sender": "s@example.org",
+                                "notify": ["Extra@example.org", "admin@example.org"]})
+    C().api("POST", "public/requests", req(day))
+    mails = db.all("SELECT * FROM outbox")
+    assert sorted(m["rcpt"] for m in mails) == ["admin@example.org", "extra@example.org", "zwei@example.org"]
+    assert not any(x in m["body"] for m in mails for x in ("Max", "max@", "5550142"))
+    a.api("POST", "events", ev(day, "11:00", "13:00"))
+    r = a.api("GET", "requests")["requests"][0]
+    assert r["conflicts"][0]["title"] == "Geheim"
+    assert a.api("POST", "requests/1/confirm", {}, code=409)["conflicts"]
+    a.api("POST", "requests/1/confirm", {"force": True})
+    a.api("POST", "requests/1/confirm", {"force": True}, code=409)
+    e = db.one("SELECT * FROM events WHERE external=1")
+    assert e["title"] == "Max Muster" and "max@" not in e["ical"]
+    sent = []
+    monkeypatch.setattr(jobs, "deliver", lambda *x: sent.append(x))
+    jobs.send_mails()
+    assert len(sent) == 4 and not db.all("SELECT * FROM outbox")
+    # Das SMTP-Passwort verlässt den Server nicht und wandert nicht zu einem anderen Host.
+    assert a.api("GET", "admin/system")["smtp"]["password"] == ""
+    a.api("PUT", "admin/mail", {"host": "evil.example.org", "port": 587, "security": "starttls", "user": "u",
+                                "sender": "s@example.org", "notify": []})
+    assert db.get("smtp")["password"] == ""
+
+
+@pytest.mark.parametrize("bad", [{"email": "x"}, {"email": "a@b.de\nBcc: c@d.de"}, {"phone": "abc"}, {"name": ""},
+                                 {"consent": False}, {"stand": 9}, {"start": "2020-01-01T10:00", "end": "2020-01-01T11:00"},
+                                 {"end": "x"}, {"name": 5}])
+def test_request_validation(bad):
+    r = C().open("/api/public/requests", method="POST", json=req(monday(), **bad), headers={"X-Standkalender": "1"})
+    assert r.status_code in (400, 404) and not db.all("SELECT * FROM requests")
+
+
+def test_request_limit_and_csrf():
+    for _ in range(5):
+        C().api("POST", "public/requests", req(monday()))
+    C().api("POST", "public/requests", req(monday()), code=429)
+    assert C().open("/api/public/requests", method="POST", json=req(monday())).status_code == 403
+
+
+def test_retention():
+    user()
+    old = events.now() - dt.timedelta(days=40)
+    events.create(1, "Max Muster", "", old, old + dt.timedelta(hours=1), external=1)
+    events.create(1, "Training", "", old, old + dt.timedelta(hours=1))
+    s = [(old + dt.timedelta(hours=i)).strftime(events.FMT) for i in (0, 1)]
+    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,created) VALUES(1,?,?,'M','m@x.de','1','x')", *s)
+    jobs.cleanup()
+    assert not db.all("SELECT * FROM requests")
+    assert sorted(e["title"] for e in db.all("SELECT title FROM events")) == ["Externe Buchung", "Training"]
+    assert "Muster" not in json.dumps(db.all("SELECT * FROM events"))
+
+
+def test_roles_and_first_login():
+    a, u = user(), user("u@example.org", "user")
+    for m, url in (("GET", "admin/system"), ("GET", "admin/users"), ("POST", "admin/backups"), ("POST", "admin/update/update")):
+        u.api(m, url, {} if m == "POST" else None, code=403)
+    pw = a.api("POST", "admin/users", {"email": "neu@example.org", "name": "Neu", "role": "user"})["password"]
+    n = C()
+    assert n.api("POST", "login", {"email": "neu@example.org", "password": pw})["me"]["must_change"]
+    n.api("GET", "requests", code=403)
+    n.api("POST", "me/password", {"old": pw, "new": "kurz"}, code=400)
+    n.api("POST", "me/password", {"old": pw, "new": PW})
+    n.api("GET", "requests")
+    a.api("POST", "admin/users/3/password", {})
+    n.api("GET", "requests", code=401)  # alte Sitzung ist ungültig
+    a.api("DELETE", "admin/users/1", code=400)
+
+
+def test_totp():
+    a = user()
+    a.api("POST", "me/totp/start", {"password": "falsch"}, code=400)
+    secret = a.api("POST", "me/totp/start", {"password": PW})["secret"]
+    t = pyotp.TOTP(secret)
+    codes = a.api("POST", "me/totp/confirm", {"code": t.at(time.time() - 30)})["codes"]
+    c = C()
+    assert c.api("POST", "login", {"email": "admin@example.org", "password": PW}) == {"ok": True, "totp": True}
+    c.api("GET", "requests", code=401)
+    c.api("POST", "login/totp", {"code": "000000"}, code=400)
+    code = t.now()
+    c.api("POST", "login/totp", {"code": code})
+    c.api("GET", "requests")
+    c.api("POST", "login", {"email": "admin@example.org", "password": PW})
+    c.api("POST", "login/totp", {"code": code}, code=400)  # kein zweites Mal
+    c.api("POST", "login/totp", {"code": codes[0]})
+    c.api("POST", "login", {"email": "admin@example.org", "password": PW})
+    c.api("POST", "login/totp", {"code": codes[0]}, code=400)
+
+
+def test_login_throttle():
+    user()
+    for _ in range(5):
+        C().api("POST", "login", {"email": "admin@example.org", "password": "x"}, code=401)
+    C().api("POST", "login", {"email": "admin@example.org", "password": PW}, code=429)
+
+
+def test_series_and_dst():
+    a = user()
+    a.api("POST", "events", ev("2027-03-22", repeat=1, until="2027-04-05"))
+    es = [e for e in a.api("GET", "calendar?month=2027-03")["events"]]
+    assert [e["start"] for e in es] == ["2027-03-22T10:00", "2027-03-29T10:00", "2027-04-05T10:00"]
+    a.api("POST", "events", ev("2027-03-29"), code=409)
+
+
+def test_backup_restore():
+    a, day = user(), monday()
+    a.api("PUT", "admin/backup", {"time": "02:00", "keep": 3, "password": "backup-passwort"})
+    a.api("POST", "events", ev(day))
+    name = a.api("POST", "admin/backups", {})["name"]
+    blob = a.open("/api/admin/backups/" + name).data
+    assert b"SQLite" not in blob and b"Geheim" not in blob
+    a.api("DELETE", "events/1")
+    a.api("GET", "admin/backups/..%2Fstandkalender.db", code=404)
+    with pytest.raises(ValueError):
+        backup.restore(blob, "falsch-falsch")
+    with pytest.raises(ValueError):
+        backup.restore(blob[:-20] + b"x" * 20)
+    # wie auf einem neuen Server: anderer Schlüssel, nur mit Passwort lesbar
+    db.close()
+    db.path().unlink()
+    with pytest.raises(ValueError):
+        backup.restore(blob)
+    b = user("neu@example.org")
+    r = b.open("/api/admin/restore", method="POST", headers={"X-Standkalender": "1"},
+               data={"password": "", "file": (io.BytesIO(b"x" * 9_000_000), "x.skb")})
+    assert r.status_code == 400 and "kein Standkalender-Backup" in r.json["error"]
+    r = b.open("/api/admin/restore", method="POST", headers={"X-Standkalender": "1"},
+               data={"password": "backup-passwort", "file": (io.BytesIO(blob), "x.skb")})
+    assert r.status_code == 200, r.text
+    assert db.one("SELECT title FROM events")["title"] == "Geheim"
+    a.api("GET", "requests", code=401)
+    C().api("POST", "login", {"email": "admin@example.org", "password": PW})
+    for _ in range(5):
+        backup.create()
+        time.sleep(1.01)
+    assert len(backup.listing()) == 3
+
+
+def test_update_request():
+    a = user()
+    a.api("POST", "admin/update/check", {})
+    assert a.api("GET", "admin/update")["pending"]
+    a.api("POST", "admin/update/rm", {}, code=404)
+
+
+def test_cookie_secure_behind_proxy():
+    user()
+    r = C().open("/api/login", method="POST", json={"email": "admin@example.org", "password": PW},
+                 headers={"X-Standkalender": "1", "X-Forwarded-Proto": "https"})
+    assert "Secure" in r.headers["Set-Cookie"] and "HttpOnly" in r.headers["Set-Cookie"]

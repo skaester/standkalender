@@ -1,1 +1,83 @@
-# standkalender
+# Standkalender
+
+Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Läuft auf Proxmox VE in einem eigenen LXC-Container mit Docker.
+
+- **Öffentlicher Bereich** zeigt je Stand nur „Frei“, „Teilweise belegt“, „Ausgebucht“ oder „Geschlossen“. Freie und teilweise belegte Tage können angefragt werden.
+- **Interner Bereich** (`/intern`): Termine und Serien, Auslastung, Anfragen, Tagesstatus, Benutzer
+- Beliebig viele Stände, buchbare Wochentage und Zeiten einstellbar
+- 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche
+- E-Mail bei neuen Anfragen an alle Benutzer und weitere Adressen
+- Abgleich mit iPhone und Android in beide Richtungen (CalDAV)
+- Helles, dunkles und System-Design
+
+## Installation
+
+Voraussetzung: Proxmox VE 8.4 oder neuer (amd64) mit aktuellen Updates.
+
+**1. Token anlegen** (nur solange dieses Repository privat ist): In GitHub unter *Settings → Developer settings → Fine-grained tokens* einen Token erstellen, nur für dieses Repository, mit der Berechtigung *Contents: Read-only*.
+
+**2. Auf dem Proxmox-Host als root ausführen:**
+
+```bash
+read -rsp "GitHub-Token: " GH_TOKEN; export GH_TOKEN; echo
+curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+  https://api.github.com/repos/skaester/standkalender/contents/install.sh -o install.sh
+bash install.sh; unset GH_TOKEN
+```
+
+Das Skript fragt Container-ID, Name, Speicher, Netzwerk, Port, Admin-E-Mail und die öffentliche Adresse ab. Verändert wird erst nach der Zusammenfassung etwas. Am Ende zeigt es Adresse und Startpasswort.
+
+**3. Danach in der Weboberfläche** unter *Stände* die Stände und Wochentage festlegen und unter *System* E-Mail-Versand, Backup-Passwort, Datenschutzhinweise und Impressum eintragen.
+
+## HTTPS
+
+Für den Zugriff aus dem Internet und für iPhones ist HTTPS nötig. Richte dazu einen Reverse Proxy ein (z. B. Nginx Proxy Manager oder Caddy), der deine Domain an `http://CONTAINER-IP:PORT` weiterleitet und `X-Forwarded-For`, `X-Forwarded-Proto` sowie `X-Forwarded-Host` setzt. Der Port selbst sollte nicht aus dem Internet erreichbar sein. Beispiel für Caddy:
+
+```
+kalender.example.org {
+    reverse_proxy 192.168.1.50:8080
+}
+```
+
+Adresse nachträglich ändern: im Container in `/opt/standkalender/config.env` die Werte `BASE_URL=https://…` und `TRUST_PROXY=1` setzen, dann `docker compose -f /opt/standkalender/compose.yaml up -d`.
+
+## Updates
+
+Unter *System* nach Updates suchen und aktualisieren. Vorher wird ein Backup erstellt. Startet die neue Version nicht, werden bisherige Version und Datenbank wiederhergestellt. Die Weboberfläche hat keinen Zugriff auf Docker: Sie legt nur eine Anforderung ab, die ein systemd-Dienst im LXC-Container ausführt.
+
+Eine neue Version veröffentlichst du, indem du auf `main` die Nummer in `VERSION` erhöhst und `CHANGELOG.md` ergänzt.
+
+## Backups
+
+Täglich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der Weboberfläche ladbar. Lade sie regelmäßig herunter oder sichere den Container zusätzlich mit Proxmox: Ein Backup auf demselben Server hilft nicht bei einem Plattenausfall. Auf einem neuen Server brauchst du das Backup-Passwort.
+
+## Befehle im Container
+
+`pct enter CONTAINER-ID`, dann:
+
+| Befehl | Zweck |
+|---|---|
+| `standkalender check` / `update` | Updates suchen / installieren |
+| `standkalender admin E-MAIL` | Administrator anlegen oder Passwort und 2FA zurücksetzen |
+| `standkalender backup` | Backup erstellen |
+| `standkalender token` | GitHub-Token erneuern |
+| `standkalender logs` | Protokoll anzeigen |
+
+## Datenschutz
+
+- Kontaktdaten sind nur intern sichtbar und werden nach einstellbaren Fristen gelöscht. Backups enthalten sie bis zu ihrer eigenen Löschung.
+- Benachrichtigungen enthalten keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangt nur der Name.
+- Kein Tracking, keine externen Schriften oder Dienste, keine gespeicherten IP-Adressen in der Anwendung.
+- Passwörter sind mit Argon2 gehasht. Jedes Handy hat ein eigenes, sperrbares Passwort.
+
+Die mitgelieferten Datenschutzhinweise sind eine Vorlage und ersetzen keine rechtliche Prüfung.
+
+## Entwicklung
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt pytest caldav
+python -m pytest
+```
+
+Schriften: Nunito und DM Serif Display, beide unter der SIL Open Font License 1.1.

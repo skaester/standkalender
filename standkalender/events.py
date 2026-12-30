@@ -1,0 +1,238 @@
+"""Termine. Der iCalendar-Text ist maßgeblich, die übrigen Spalten sind ein Index in Ortszeit."""
+import datetime as dt
+import os
+import time
+import uuid
+from zoneinfo import ZoneInfo
+
+import icalendar
+import recurring_ical_events
+
+from . import db
+
+TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
+FMT = "%Y-%m-%dT%H:%M"
+
+
+def now():
+    return dt.datetime.now(TZ).replace(tzinfo=None)
+
+
+def local(value):
+    """Datum oder Zeitpunkt aus iCalendar als naive Ortszeit."""
+    if isinstance(value, dt.datetime):
+        return value.astimezone(TZ).replace(tzinfo=None) if value.tzinfo else value
+    return dt.datetime.combine(value, dt.time())
+
+
+def span(comp):
+    raw = comp.decoded("DTSTART")
+    all_day = not isinstance(raw, dt.datetime)
+    start = local(raw)
+    if "DTEND" in comp:
+        end = local(comp.decoded("DTEND"))
+    elif "DURATION" in comp:
+        end = start + comp.decoded("DURATION")
+    else:
+        end = start + (dt.timedelta(days=1) if all_day else dt.timedelta())
+    return start, max(start, end), all_day
+
+
+def rules(comp):
+    r = comp.get("RRULE")
+    return r if isinstance(r, list) else [r] if r else []
+
+
+def parse(text):
+    """Prüft einen iCalendar-Text mit genau einem Termin (samt Ausnahmen) und liefert die Indexspalten."""
+    try:
+        cal = icalendar.Calendar.from_ical(text)
+        comps = [c for c in cal.subcomponents if c.name == "VEVENT"]
+        if not comps or any(c.name not in ("VEVENT", "VTIMEZONE") for c in cal.subcomponents):
+            raise ValueError("Nur Termine werden unterstützt.")
+        if len({str(c.get("UID")) for c in comps}) != 1 or not comps[0].get("UID"):
+            raise ValueError("Termin ohne eindeutige UID.")
+        for c in comps:
+            for r in rules(c):
+                if str((r.get("FREQ") or [""])[0]).upper() not in ("DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+                    raise ValueError("Diese Wiederholung wird nicht unterstützt.")
+        main = next((c for c in comps if "RECURRENCE-ID" not in c), comps[0])
+        start, end, all_day = span(main)
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError("Ungültiger Kalendereintrag.") from e
+    return {
+        "uid": str(main["UID"]), "title": str(main.get("SUMMARY", "")) or "Ohne Titel",
+        "note": str(main.get("DESCRIPTION", "")), "start": start.strftime(FMT), "end": end.strftime(FMT),
+        "all_day": int(all_day), "recurring": int(len(comps) > 1 or "RRULE" in main or "RDATE" in main),
+    }
+
+
+def build(title, note, start, end, old=None, repeat=None, until=None):
+    """Erzeugt iCalendar-Text. Bei Änderungen bleiben fremde Angaben wie Erinnerungen erhalten."""
+    if old:
+        cal = icalendar.Calendar.from_ical(old)
+        ev = next(c for c in cal.subcomponents if c.name == "VEVENT")
+        ev["SEQUENCE"] = int(ev.get("SEQUENCE", 0)) + 1
+    else:
+        cal = icalendar.Calendar()
+        cal.add("PRODID", "-//Standkalender//DE")
+        cal.add("VERSION", "2.0")
+        ev = icalendar.Event()
+        ev.add("UID", str(uuid.uuid4()))
+        cal.add_component(ev)
+    for k in ("SUMMARY", "DESCRIPTION", "DTSTART", "DTEND", "DURATION", "DTSTAMP", "LAST-MODIFIED"):
+        ev.pop(k, None)
+    stamp = dt.datetime.now(dt.timezone.utc)
+    ev.add("SUMMARY", title)
+    if note:
+        ev.add("DESCRIPTION", note)
+    ev.add("DTSTART", start.replace(tzinfo=TZ))
+    ev.add("DTEND", end.replace(tzinfo=TZ))
+    ev.add("DTSTAMP", stamp)
+    ev.add("LAST-MODIFIED", stamp)
+    if repeat:
+        last = dt.datetime.combine(until, dt.time(23, 59, 59), TZ).astimezone(dt.timezone.utc)
+        ev.add("RRULE", {"FREQ": "WEEKLY", "INTERVAL": repeat, "UNTIL": last})
+    if not old:
+        cal.add_missing_timezones()
+    return cal.to_ical().decode()
+
+
+def save(stand_id, href, text, external=None):
+    """Legt einen Termin an oder ersetzt ihn."""
+    f = parse(text)
+    with db.tx() as c:
+        dup = db.one("SELECT href FROM events WHERE stand_id=? AND uid=? AND href<>?", stand_id, f["uid"], href)
+        if dup:
+            raise ValueError("Dieser Termin ist bereits vorhanden.")
+        old = db.one("SELECT id, external FROM events WHERE stand_id=? AND href=?", stand_id, href)
+        ext = external if external is not None else old["external"] if old else 0
+        vals = (f["uid"], f["title"], f["note"], f["start"], f["end"], f["all_day"], f["recurring"], text,
+                int(time.time()), ext)
+        if old:
+            c.execute("UPDATE events SET uid=?,title=?,note=?,start=?,end=?,all_day=?,recurring=?,ical=?,modified=?,"
+                      "external=? WHERE id=?", vals + (old["id"],))
+            return old["id"]
+        return c.execute("INSERT INTO events(uid,title,note,start,end,all_day,recurring,ical,modified,external,"
+                         "stand_id,href) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href)).lastrowid
+
+
+def create(stand_id, *args, external=0, **kw):
+    return save(stand_id, uuid.uuid4().hex + ".ics", build(*args, **kw), external)
+
+
+def import_ics(stand_id, data):
+    """Übernimmt alle Termine einer ICS-Datei. Vorhandene mit gleicher UID werden aktualisiert."""
+    try:
+        cal = icalendar.Calendar.from_ical(data)
+    except Exception as e:
+        raise ValueError("Die Datei ist kein gültiger Kalender.") from e
+    groups = {}
+    for c in cal.walk("VEVENT"):
+        if "UID" not in c:
+            c.add("UID", str(uuid.uuid4()))
+        groups.setdefault(str(c["UID"]), []).append(c)
+    if not groups:
+        raise ValueError("Die Datei enthält keine Termine.")
+    zones = [c for c in cal.subcomponents if c.name == "VTIMEZONE"]
+    done, skipped = 0, 0
+    with db.tx():
+        for uid, comps in groups.items():
+            one = icalendar.Calendar()
+            one.add("PRODID", "-//Standkalender//DE")
+            one.add("VERSION", "2.0")
+            for c in zones + comps:
+                one.add_component(c)
+            old = db.one("SELECT href FROM events WHERE stand_id=? AND uid=?", stand_id, uid)
+            try:
+                save(stand_id, old["href"] if old else uuid.uuid4().hex + ".ics", one.to_ical().decode())
+                done += 1
+            except ValueError:
+                skipped += 1
+    return done, skipped
+
+
+def export_ics(stand_id):
+    out = icalendar.Calendar()
+    out.add("PRODID", "-//Standkalender//DE")
+    out.add("VERSION", "2.0")
+    zones = set()
+    for e in db.all("SELECT ical FROM events WHERE stand_id=?", stand_id):
+        for c in icalendar.Calendar.from_ical(e["ical"]).subcomponents:
+            if c.name == "VTIMEZONE":
+                if str(c.get("TZID")) in zones:
+                    continue
+                zones.add(str(c.get("TZID")))
+            out.add_component(c)
+    return out.to_ical()
+
+
+def between(stand_ids, first, last, skip=None):
+    """Alle Termine (Serien aufgelöst), die [first, last) berühren, sortiert nach Beginn."""
+    if not stand_ids:
+        return []
+    marks = ",".join("?" * len(stand_ids))
+    rows = db.all(f"SELECT * FROM events WHERE stand_id IN ({marks}) AND start<? AND (recurring=1 OR end>?)",
+                  *stand_ids, last.strftime(FMT), first.strftime(FMT))
+    out = []
+    for e in rows:
+        if e["id"] == skip:
+            continue
+        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external")}
+        if not e["recurring"]:
+            out.append(base | {"start": e["start"], "end": e["end"]})
+            continue
+        try:
+            found = recurring_ical_events.of(icalendar.Calendar.from_ical(e["ical"])).between(
+                first.replace(tzinfo=TZ), last.replace(tzinfo=TZ))
+            for c in found:
+                s, t, a = span(c)
+                if s < last and t > first:
+                    out.append(base | {"title": str(c.get("SUMMARY", "")) or e["title"],
+                                       "note": str(c.get("DESCRIPTION", "")), "all_day": int(a),
+                                       "start": s.strftime(FMT), "end": t.strftime(FMT)})
+        except Exception:  # Eine defekte Serie darf den Kalender nicht lahmlegen.
+            out.append(base | {"start": e["start"], "end": e["end"]})
+    return sorted(out, key=lambda e: (e["start"], e["stand_id"]))
+
+
+def day_hours(day):
+    h = db.get("hours")[day.weekday()]
+    at = lambda s: dt.datetime.combine(day, dt.time.fromisoformat(s))
+    return h["open"], at(h["from"]), at(h["to"])
+
+
+def days(stand_ids, first, count):
+    """Belegung je Stand und Tag: {stand_id: {datum: {...}}}"""
+    begin = dt.datetime.combine(first, dt.time())
+    evs = between(stand_ids, begin, begin + dt.timedelta(days=count))
+    manual = {(r["stand_id"], r["date"]): r["status"] for r in db.all("SELECT * FROM day_status")}
+    parsed = {}
+    for e in evs:
+        parsed.setdefault(e["stand_id"], []).append(
+            (dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"])))
+    grid = [(first + dt.timedelta(days=i)) for i in range(count)]
+    hours = {d: day_hours(d) for d in grid}
+    out = {}
+    for sid in stand_ids:
+        out[sid] = {}
+        for d in grid:
+            is_open, lo, hi = hours[d]
+            midnight = dt.datetime.combine(d, dt.time())
+            booked, pos, touched = 0, lo, False
+            for s, t in sorted(parsed.get(sid, [])):
+                if s < midnight + dt.timedelta(days=1) and t > midnight:
+                    touched = True
+                    a, b = max(s, pos), min(t, hi)
+                    if b > a:
+                        booked += (b - a).total_seconds() / 60
+                        pos = b
+            total = (hi - lo).total_seconds() / 60
+            auto = "closed" if not is_open else "full" if booked >= total else "partial" if touched else "free"
+            man = manual.get((sid, d.isoformat()))
+            status = man or auto
+            out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "booked": booked,
+                                       "open": 0 if status == "closed" else total}
+    return out

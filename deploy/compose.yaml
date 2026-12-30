@@ -1,0 +1,21 @@
+name: standkalender
+services:
+  app:
+    image: standkalender:current
+    container_name: ${NAME:-standkalender}
+    restart: unless-stopped
+    ports: ["${PORT:-8080}:8080"]
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      BASE_URL: ${BASE_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+    volumes:
+      - ${ROOT:-/opt/standkalender}/data:/data
+      # Nur hier darf die Anwendung ein Update anstoßen. Sie hat keinen Zugriff auf Docker.
+      - ${ROOT:-/opt/standkalender}/control/request:/control/request
+      - ${ROOT:-/opt/standkalender}/control/status:/control/status:ro
+    read_only: true
+    tmpfs: ["/tmp:size=80m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: 5m, max-file: "3"}}
