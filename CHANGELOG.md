@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.14.0
+- Tagesfenster: Änderungen gelten erst mit „Übernehmen“ (Haken). „Verwerfen“ (Kreuz), Escape oder ein Tipp neben das Fenster schließen, ohne zu speichern.
+- Kurze Meldungen verdecken auf dem Handy keine Tage mehr für das Antippen
+
 ## 1.13.0
 - Mehrfachauswahl von Tagen mit Strg + Klick wieder entfernt
 
