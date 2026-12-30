@@ -55,7 +55,7 @@ def monday():
 
 def req(day, **kw):
     return {"stand": 1, "start": f"{day}T10:00", "end": f"{day}T12:00", "name": "Max Muster", "email": "max@example.org",
-            "phone": "+49 151 5550142", "message": "Hallo", "consent": True} | kw
+            "phone": "+49 151 5550142", "message": "Hallo", "consent": True, "persons": 4} | kw
 
 
 def pub(day, stand=1):
@@ -127,6 +127,8 @@ def test_request_flow_and_recipients(monkeypatch):
     a.api("POST", "requests/1/confirm", {"force": True})
     a.api("POST", "requests/1/confirm", {"force": True}, code=409)
     e = db.one("SELECT * FROM events WHERE external=1")
+    assert all("4 Personen" in m["body"] for m in db.all("SELECT * FROM outbox"))
+    assert e["note"] == "4 Personen"
     assert e["title"] == "Max Muster" and "max@" not in e["ical"]
     sent = []
     monkeypatch.setattr(jobs, "deliver", lambda *x: sent.append(x))
@@ -141,7 +143,7 @@ def test_request_flow_and_recipients(monkeypatch):
 
 @pytest.mark.parametrize("bad", [{"email": "x"}, {"email": "a@b.de\nBcc: c@d.de"}, {"phone": "abc"}, {"name": ""},
                                  {"consent": False}, {"stand": 9}, {"start": "2020-01-01T10:00", "end": "2020-01-01T11:00"},
-                                 {"end": "x"}, {"name": 5}])
+                                 {"end": "x"}, {"name": 5}, {"persons": 0}, {"persons": "4"}, {"persons": 100}, {"persons": None}])
 def test_request_validation(bad):
     r = C().open("/api/public/requests", method="POST", json=req(monday(), **bad), headers={"X-Standkalender": "1"})
     assert r.status_code in (400, 404) and not db.all("SELECT * FROM requests")
@@ -286,3 +288,19 @@ def test_first_bookable_month(monkeypatch):
     assert C().api("GET", "public/month?stand=1&month=2026-12")["month"] == "2026-12"
     a.api("PUT", "admin/booking", {"org": "V", "max_days": 10, "hours": weekend})
     assert month() == "2026-12"  # nichts buchbar
+
+
+def test_migration_from_first_version():
+    import sqlite3
+    c = sqlite3.connect(db.path())
+    c.executescript(db.SCHEMA + "PRAGMA user_version=1;")
+    c.execute("INSERT INTO settings VALUES('secret', '\"x\"')")
+    c.execute("INSERT INTO stands(name) VALUES('Stand A')")
+    c.execute("INSERT INTO requests(stand_id,start,end,name,email,phone,created) "
+              "VALUES(1,'2030-01-05T10:00','2030-01-05T11:00','Alt','a@example.org','1','x')")
+    c.commit()
+    c.close()
+    r = user().api("GET", "requests")["requests"][0]
+    assert (r["name"], r["persons"], r["stand"]) == ("Alt", 0, "Stand A")
+    user("b@example.org").api("POST", "requests/1/confirm", {})
+    assert db.one("SELECT note FROM events")["note"] == ""

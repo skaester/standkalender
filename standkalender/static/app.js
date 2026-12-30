@@ -180,6 +180,7 @@ function drawPublic() {
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && !['from', 'to'].includes(k)) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
+const people = n => +n === 1 ? '1 Person' : `${n} Personen`;
 const mins = t => +t.slice(0, 2) * 60 + +t.slice(3);
 const hm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 function times(a, b) { const r = []; for (let m = a; m <= b; m += 30) r.push(hm(m)); if (r.at(-1) !== hm(b)) r.push(hm(b)); return r; }
@@ -189,6 +190,7 @@ function requestForm() {
   return h`<form class="col" id="req" data-form="request"><div><h2>Termin anfragen</h2><p class="mut">${full(S.day)}<br>${st.name} · ${NAMES[S.data[S.day]]}</p></div>
   ${S.data[S.day] === 'partial' && h`<p class="note">An diesem Tag gibt es schon Termine. Wir prüfen, ob deine Wunschzeit passt.</p>`}
   <div class="two"><label>Von<select name="from">${options(t.slice(0, -1))}</select></label><label>Bis<select name="to">${options(t.slice(1), t[Math.min(4, t.length - 1)])}</select></label></div>
+  <label>Anzahl der Personen<input name="persons" type="number" inputmode="numeric" min="1" max="99" step="1" required></label>
   <label>Name<input name="name" required maxlength="100" autocomplete="name"></label><label>E-Mail<input name="email" type="email" required maxlength="200" autocomplete="email"></label>
   <label>Telefonnummer<input name="phone" type="tel" required maxlength="30" autocomplete="tel"></label><label>Nachricht (freiwillig)<textarea name="message" rows="2" maxlength="1000"></textarea></label>
   <div hidden><input name="website" tabindex="-1" autocomplete="off" aria-hidden="true"></div>
@@ -198,8 +200,8 @@ function requestForm() {
 A.pick = d => { S.day = d.d; drawPublic(); if (innerWidth < 761) $('#req').scrollIntoView({ behavior: 'smooth' }); };
 F.request = async f => {
   const d = formData(f);
-  await api('POST', 'public/requests', { ...d, stand: S.stand, start: `${S.day}T${d.from}`, end: `${S.day}T${d.to}` });
-  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${full(S.day)}, ${d.from} bis ${d.to} Uhr</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.</p></div>`;
+  await api('POST', 'public/requests', { ...d, persons: +d.persons, stand: S.stand, start: `${S.day}T${d.from}`, end: `${S.day}T${d.to}` });
+  f.outerHTML = h`<div class="col" role="status"><h2>Anfrage gesendet</h2><p>${full(S.day)}, ${d.from} bis ${d.to} Uhr · ${people(d.persons)}</p><p class="mut">Der Termin gilt erst, wenn wir ihn bestätigt haben. Wir melden uns per E-Mail oder Telefon.</p></div>`;
   S.day = '';
   $$('.d.sel').forEach(e => e.classList.remove('sel'));
 };
@@ -313,7 +315,7 @@ F.event = async f => {
 V.anfragen = async () => {
   const seq = S.seq, l = (await api('GET', 'requests')).requests; if (seq !== S.seq) return;
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
-  const info = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
+  const info = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}${r.persons > 0 && ` · ${people(r.persons)}`}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
   page(h`<div class="narrow"><h3>Offen</h3>${o.length ? o.map(r => h`<div class="req">${info(r)}${r.conflicts.length > 0 && h`<p class="err">Überschneidet sich mit: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div></div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
   ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req">${info(r)}<div class="row"><b>${r.status === 'confirmed' ? 'Bestätigt' : 'Abgelehnt'}</b><button class="b o s" data-do="delRequest" data-id="${r.id}">Kontaktdaten löschen</button></div></div>`)}`}</div>`);
 };

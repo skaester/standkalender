@@ -8,8 +8,9 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
+# Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
 CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE stands(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
@@ -96,6 +97,8 @@ def migrate():
                     _conn.execute(stmt)
             _conn.execute("INSERT INTO stands(name, position) VALUES('Stand 1', 1)")
             _conn.execute("INSERT INTO settings VALUES('secret', ?)", (json.dumps(secrets.token_hex(32)),))
+        if v < 2:  # 0 = unbekannt, bei Anfragen aus älteren Versionen
+            _conn.execute("ALTER TABLE requests ADD COLUMN persons INTEGER NOT NULL DEFAULT 0")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

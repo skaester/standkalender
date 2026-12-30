@@ -62,7 +62,7 @@ Täglich automatisch, abgelegt in `/opt/standkalender/data/backups` und in der W
 ## Datenschutz
 
 - Kontaktdaten sind nur intern sichtbar und werden nach einstellbaren Fristen gelöscht. Backups enthalten sie bis zu ihrer eigenen Löschung.
-- Benachrichtigungen enthalten keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangt nur der Name.
+- Benachrichtigungen enthalten keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangen nur Name und Personenzahl.
 - Kein Tracking, keine externen Schriften oder Dienste, keine gespeicherten IP-Adressen in der Anwendung.
 - Passwörter sind mit Argon2 gehasht. Jedes Handy hat ein eigenes, sperrbares Passwort.
 

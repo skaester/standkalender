@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.0.4
+- Terminanfragen fragen die Anzahl der Personen ab
+- Die Personenzahl steht in der Anfrage, im Termin und in den E-Mails
+
 ## 1.0.3
 - Der öffentliche Kalender öffnet den nächsten Monat mit buchbaren Tagen
 - Heute ist nach Ende der Öffnungszeit nicht mehr anfragbar

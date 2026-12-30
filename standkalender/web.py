@@ -314,7 +314,7 @@ def public_config():
 
 def default_privacy():
     return (f"Welche Daten wir verarbeiten\nBei einer Terminanfrage speichern wir Name, E-Mail-Adresse, Telefonnummer, "
-            f"Wunschtermin und deine Nachricht. Wir nutzen sie nur, um die Anfrage zu bearbeiten.\n\n"
+            f"Wunschtermin, Personenzahl und deine Nachricht. Wir nutzen sie nur, um die Anfrage zu bearbeiten.\n\n"
             f"Wie lange wir sie speichern\nKontaktdaten löschen wir {db.get('retention_days')} Tage nach dem Termin, "
             f"abgelehnte Anfragen nach {db.get('retention_rejected_days')} Tagen. In verschlüsselten Backups können sie "
             f"bis zu deren Löschung enthalten sein.\n\nWas öffentlich ist\nDer öffentliche Kalender zeigt nur, ob ein "
@@ -370,6 +370,7 @@ def public_request():
     s = stand(d.get("stand"), active=True)
     start, end = span(d)
     name, message = text(d, "name", "Name", 100), text(d, "message", "Nachricht", 1000, need=False)
+    persons = number(d, "persons", 1, 99, "Anzahl der Personen")
     mail = email(d.get("email"))
     phone = text(d, "phone", "Telefonnummer", 30)
     if not PHONE.fullmatch(phone):
@@ -386,13 +387,14 @@ def public_request():
         raise Err(f"Bitte eine Zeit zwischen {lo:%H:%M} und {hi:%H:%M} Uhr wählen.")
     throttle.fail(ip)
     throttle.fail("req")
-    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created) VALUES(?,?,?,?,?,?,?,?)", s["id"],
-           start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT))
+    db.run("INSERT INTO requests(stand_id,start,end,name,email,phone,message,created,persons) "
+           "VALUES(?,?,?,?,?,?,?,?,?)", s["id"],
+           start.strftime(events.FMT), end.strftime(events.FMT), name, mail, phone, message, now.strftime(events.FMT), persons)
     # Kontaktdaten stehen absichtlich nicht in der Benachrichtigung.
     link = f"\n\nAnfrage öffnen: {BASE_URL}/intern#anfragen" if BASE_URL else "\n\nDetails stehen im internen Bereich."
     for r in recipients():
         jobs.queue(r, f"Neue Terminanfrage: {s['name']}, {start:%d.%m.%Y}",
-                   f"Es gibt eine neue Terminanfrage.\n\n{when(s, start, end)}{link}\n")
+                   f"Es gibt eine neue Terminanfrage.\n\n{when(s, start, end, persons)}{link}\n")
     return ok()
 
 
@@ -400,8 +402,13 @@ def recipients():
     return sorted({u["email"] for u in db.all("SELECT email FROM users")} | set(db.get("notify")))
 
 
-def when(s, start, end):
-    return f"{s['name']}\n{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}, {start:%H:%M} bis {end:%H:%M} Uhr"
+def people(n):
+    return "" if not n else "1 Person" if n == 1 else f"{n} Personen"
+
+
+def when(s, start, end, persons):
+    return (f"{s['name']}\n{WEEKDAYS[start.weekday()]}, {start:%d.%m.%Y}, {start:%H:%M} bis {end:%H:%M} Uhr"
+            + (f"\n{people(persons)}" if persons else ""))
 
 
 # --- Anmeldung und Konto --------------------------------------------------------------------------------------------
@@ -637,11 +644,11 @@ def decide(rid, action):
         start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
         if action == "confirm":
             clash(r["stand_id"], start, end, d.get("force"))
-            # Nur der Name gelangt in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
-            events.create(r["stand_id"], r["name"], "", start, end, external=1)
+            # Nur Name und Personenzahl gelangen in den Kalender und damit auf die Handys, nicht die Kontaktdaten.
+            events.create(r["stand_id"], r["name"], people(r["persons"]), start, end, external=1)
         db.run("UPDATE requests SET status=?, decided=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
                events.now().strftime(events.FMT), rid)
-    org, info = db.get("org"), when(stand(r["stand_id"]), start, end)
+    org, info = db.get("org"), when(stand(r["stand_id"]), start, end, r["persons"])
     if action == "confirm":
         jobs.queue(r["email"], f"Termin bestätigt: {start:%d.%m.%Y}",
                    f"Guten Tag {r['name']},\n\ndein Termin ist bestätigt.\n\n{info}\n\n{org}\n")
