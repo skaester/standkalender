@@ -758,11 +758,9 @@ def calendar():
     stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
     first, count = month_arg()
     begin = dt.datetime.combine(first, dt.time())
-    ids, away = [s["id"] for s in stands], {}
-    for x in db.all("SELECT * FROM absences WHERE date>=? AND date<? ORDER BY user_id", first.isoformat(),
-                    (first + dt.timedelta(days=count)).isoformat()):
-        away.setdefault(x["date"], []).append(x["user_id"])
-    return ok(users=team(), away=away, stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
+    ids = [s["id"] for s in stands]
+    lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
+    return ok(users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands, hours=db.get("hours"), days=events.days(ids, first, count),
               events=events.between(ids, begin, begin + dt.timedelta(days=count)), today=events.now().date().isoformat(),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", first.isoformat(),
@@ -791,10 +789,23 @@ def set_day():
     return ok()
 
 
+def absence_runs(uid=None):
+    """Zusammenhängende Zeiträume je Benutzer. Gespeichert sind einzelne Tage."""
+    runs = []
+    for x in db.all("SELECT * FROM absences WHERE ? IS NULL OR user_id=? ORDER BY user_id, date", uid, uid):
+        r = runs[-1] if runs else None
+        if r and r["user"] == x["user_id"] and dt.date.fromisoformat(r["last"]) + dt.timedelta(days=1) == dt.date.fromisoformat(x["date"]):
+            r["last"] = x["date"]
+        else:
+            runs.append({"user": x["user_id"], "first": x["date"], "last": x["date"]})
+    return runs
+
+
 @app.put("/api/absence")
 @need()
 def set_absence():
-    """„Keine Zeit“ für einen Tag oder Zeitraum. Für andere dürfen das nur Administratoren."""
+    """„Keine Zeit“ für einen Tag oder Zeitraum. Für andere dürfen das nur Administratoren.
+    Beim Austragen entfernt whole den ganzen Zeitraum, in dem der Tag liegt."""
     d = body()
     uid = d.get("user", g.user["id"])
     if uid != g.user["id"]:
@@ -808,6 +819,11 @@ def set_absence():
     if not isinstance(d.get("on"), bool):
         raise Err("Ungültige Anfrage.")
     with db.tx():
+        if d.get("whole") is True and not d["on"]:
+            for r in absence_runs(uid):
+                if r["first"] <= first.isoformat() <= r["last"]:
+                    first, last = dt.date.fromisoformat(r["first"]), dt.date.fromisoformat(r["last"])
+                    break
         db.run("DELETE FROM absences WHERE user_id=? AND date>=? AND date<=?", uid, first.isoformat(), last.isoformat())
         for i in range((last - first).days + 1 if d["on"] else 0):
             db.run("INSERT INTO absences VALUES(?,?)", uid, (first + dt.timedelta(days=i)).isoformat())

@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.8.1
+- „Keine Zeit“: Zeiträume werden mit Beginn und Ende angezeigt und lassen sich mit einem Klick ganz oder nur für einen Tag austragen
+- Die Namen bei „Keine Zeit“ stehen als farbig gefülltes Feld im Kalender, so wie der Status
+
 ## 1.8.0
 - „Keine Zeit“: Benutzer tragen sich für einzelne Tage oder Zeiträume aus, im Kalender steht dann der durchgestrichene Vorname
 - Jeder Benutzer hat eine Farbe. Termine zeigen, wer sie eingetragen oder bestätigt hat.

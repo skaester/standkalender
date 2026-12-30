@@ -397,14 +397,16 @@ function first(u) {
   if (f.endsWith('.')) return u.name; // „S. Meier“ hat keinen Vornamen
   return rest.length && S.cal.users.some(o => o.id !== u.id && part(o.name)[0].toLowerCase() === f.toLowerCase()) ? `${f} ${rest.at(-1)[0]}.` : f;
 }
-const awayOn = d => (S.cal.away[d] || []).map(byId).filter(Boolean);
+const runOn = (id, d) => S.cal.away.find(r => r.user === id && r.first <= d && d <= r.last);
+const awayOn = d => S.cal.users.filter(u => runOn(u.id, d));
+const span = r => `${de(r.first)} bis ${de(r.last)}`;
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
     const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today'].filter(Boolean).join(' ');
     const off = awayOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`].filter(Boolean).join(', ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
+    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
@@ -434,7 +436,7 @@ const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => even
 /* Informationen zum gewählten Tag, nur zur Ansicht. */
 function dayInfo() {
   const d = S.day, t = S.cal.hours[wday(d)], off = awayOn(d);
-  return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p>Keine Zeit: ${off.map((u, i) => h`${i > 0 && ', '}<s class="nm" style="--u:${u.color}">${u.name}</s>`)}</p>`}</div>${picked().map(s => {
+  return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${picked().map(s => {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), asks = S.cal.requests.filter(r => r.stand_id === s.id && r.start.slice(0, 10) === d);
     const why = x.status !== 'closed' ? '' : x.manual ? 'Von Hand auf „Geschlossen“ gestellt' : x.closure || (t.open ? 'Der Stand ist an diesem Wochentag nicht buchbar' : 'Kein buchbarer Wochentag');
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' ? `, davon ${x.real} angemeldet` : x.extra > 0 ? `, davon ${x.extra} von Hand eingetragen` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.manual && x.status !== 'closed' && 'Status von Hand gesetzt'].filter(Boolean);
@@ -456,16 +458,24 @@ function dayPanel() {
 }
 /* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
 function awayBox(d) {
-  const all = [byId(S.me.id), ...S.me.role === 'admin' ? S.cal.users.filter(u => u.id !== S.me.id) : []].filter(Boolean), off = S.cal.away[d] || [];
-  return h`<section class="stand"><h3>Keine Zeit</h3>${all.map(u => h`<label class="chk"><input type="checkbox" data-chg="away" data-id="${u.id}" ${raw(off.includes(u.id) ? 'checked' : '')}><span>${u.id === S.me.id ? 'Ich habe an diesem Tag keine Zeit' : tag(u)}</span></label>`)}
+  const all = [byId(S.me.id), ...S.me.role === 'admin' ? S.cal.users.filter(u => u.id !== S.me.id) : []].filter(Boolean), off = awayOn(d).map(u => u.id);
+  return h`<section class="stand"><h3>Keine Zeit</h3>${all.map(u => {
+    const r = runOn(u.id, d), me = u.id === S.me.id;
+    if (r && r.first !== r.last) return h`<div class="run"><p>${me ? h`<b>Du hast keine Zeit</b>` : tag(u)}<br>${span(r)}</p><div class="row wrap"><button class="b o s" data-do="unaway" data-id="${u.id}">Nur diesen Tag austragen</button><button class="b o s" data-do="unaway" data-id="${u.id}" data-all="1">Ganzen Zeitraum austragen</button></div></div>`;
+    return h`<label class="chk"><input type="checkbox" data-chg="away" data-id="${u.id}" ${raw(r ? 'checked' : '')}><span>${me ? 'Ich habe an diesem Tag keine Zeit' : tag(u)}</span></label>`;
+  })}
   ${S.me.role !== 'admin' && off.some(i => i !== S.me.id) && h`<p class="mut">Außerdem keine Zeit: ${awayOn(d).filter(u => u.id !== S.me.id).map(u => u.name).join(', ')}</p>`}
-  <details><summary>Mehrere Tage am Stück</summary><form class="col" data-form="away">${all.length > 1 && h`<label>Benutzer<select name="user">${all.map(u => h`<option value="${u.id}">${u.name}</option>`)}</select></label>`}<label>Ab ${de(d)} bis einschließlich${dateIn('until', add(d, 7), 'Bis einschließlich')}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p s">Keine Zeit eintragen</button><button class="b o s" value="off">Austragen</button></div></form></details></section>`;
+  <details><summary>Mehrere Tage eintragen</summary><form class="col" data-form="away">${all.length > 1 && h`<label>Benutzer<select name="user">${all.map(u => h`<option value="${u.id}">${u.name}</option>`)}</select></label>`}<div class="two"><label>Von${dateIn('sd', d, 'Von')}</label><label>Bis einschließlich${dateIn('ed', add(d, 7), 'Bis einschließlich')}</label></div><p class="err" role="alert"></p><div><button class="b p s">Eintragen</button></div></form></details></section>`;
 }
-F.away = async (f, by) => {
-  const d = formData(f), on = by?.value !== 'off';
-  if (!isoDate(d.until)) throw new ApiError({ error: 'Bitte ein gültiges Datum eingeben, z. B. 24.12.2027.' }, 400);
-  await api('PUT', 'absence', { date: S.day, until: isoDate(d.until), on, user: +(d.user || S.me.id) });
-  await V.kalender(); toast(on ? 'Eingetragen' : 'Ausgetragen');
+F.away = async f => {
+  const d = formData(f), from = isoDate(d.sd), to = isoDate(d.ed);
+  if (!from || !to) throw new ApiError({ error: 'Bitte ein gültiges Datum eingeben, z. B. 24.12.2027.' }, 400);
+  await api('PUT', 'absence', { date: from, until: to, on: true, user: +(d.user || S.me.id) });
+  await V.kalender(); toast(`Eingetragen: ${de(from)} bis ${de(to)}`);
+};
+A.unaway = async d => {
+  await api('PUT', 'absence', { date: S.day, on: false, whole: !!d.all, user: +d.id });
+  await V.kalender(); toast(d.all ? 'Zeitraum ausgetragen' : `${de(S.day)} ausgetragen`);
 };
 /* Klick und kurzer Tipp wählen den Tag aus. Das Tagesfenster öffnen Doppelklick, langer Tipp und Enter.
    Eigene Zeitmessung, weil das Feld nach dem ersten Klick neu gezeichnet wird. */

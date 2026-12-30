@@ -804,7 +804,7 @@ def test_absence():
     C().api("PUT", "absence", {"date": str(day), "on": True}, code=401)
     put(b)
     put(b)
-    assert away() == {str(day): [2]} and pub(day) == "free"
+    assert away() == [{"user": 2, "first": str(day), "last": str(day)}] and pub(day) == "free"
     put(b, 403, user=1)
     put(a, 404, user=99)
     put(a, 400, on="ja")
@@ -813,11 +813,21 @@ def test_absence():
     put(a, user=2, until=str(day + dt.timedelta(days=3)))
     assert len(db.all("SELECT * FROM absences")) == 4
     put(b, on=False)
-    assert str(day) not in away() and len(db.all("SELECT * FROM absences")) == 3
-    put(a, user=2, on=False, until=str(day + dt.timedelta(days=9)))
+    assert away()[0]["first"] == str(day + dt.timedelta(days=1)) and len(db.all("SELECT * FROM absences")) == 3
+    put(a, on=True)
+    put(b, date=str(day + dt.timedelta(days=6)))
+    b.api("PUT", "absence", {"date": str(day + dt.timedelta(days=2)), "on": False, "whole": True})  # nur der Zeitraum um diesen Tag
+    assert {(r["user"], r["first"]) for r in web.absence_runs()} == {(1, str(day)), (2, str(day + dt.timedelta(days=6)))}
+    long = [day + dt.timedelta(days=i) for i in range(500)]  # länger als ein Eintrag erlaubt
+    db.run("DELETE FROM absences WHERE user_id=2")
+    put(b, until=str(long[300]))
+    put(b, date=str(long[301]), until=str(long[499]))
+    assert away()[-1] == {"user": 2, "first": str(day), "last": str(long[499])}
+    put(b, on=False, whole=True)
+    assert [r["user"] for r in web.absence_runs()] == [1]
     put(b)
     a.api("DELETE", "admin/users/2")
-    assert not db.all("SELECT * FROM absences")
+    assert not db.all("SELECT * FROM absences WHERE user_id=2")
 
 
 def test_guest_booking_switch():
