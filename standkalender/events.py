@@ -218,7 +218,7 @@ def days(stand_ids, first, count):
     """Belegung je Stand und Tag: {stand_id: {datum: {...}}}"""
     begin = dt.datetime.combine(first, dt.time())
     evs = between(stand_ids, begin, begin + dt.timedelta(days=count))
-    manual = {(r["stand_id"], r["date"]): (r["status"], r["persons"]) for r in db.all("SELECT * FROM day_status")}
+    manual = {(r["stand_id"], r["date"]): (r["status"], r["persons"], r["by_user"]) for r in db.all("SELECT * FROM day_status")}
     parsed, signups = {}, {}
     for e in evs:
         if e["signup"]:
@@ -254,7 +254,7 @@ def days(stand_ids, first, count):
             nobody = d.isoformat() in alone
             auto = ("closed" if closure or not is_open else "full" if nobody or cap and used >= cap
                     else "partial" if touched or groups else "free")
-            man, extra = manual.get((sid, d.isoformat()), (None, 0))
+            man, extra, by = manual.get((sid, d.isoformat()), (None, 0, None))
             status, real = man or auto, used
             if man == "partial":  # von Hand eingetragene Personen kommen dazu und können den Tag füllen
                 used += extra
@@ -263,5 +263,5 @@ def days(stand_ids, first, count):
             if man == "full" or nobody:  # ausgebucht heißt, dass alle Plätze vergeben sind
                 used = max(used, cap)
             out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
-                                       "events": touched, "groups": groups, "persons": persons, "closure": closure, "nobody": nobody}
+                                       "events": touched, "groups": groups, "persons": persons, "closure": closure, "nobody": nobody, "by": by}
     return out

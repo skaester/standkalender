@@ -963,3 +963,33 @@ def test_free_offers_to_drop_notes():
     assert st(None) == []  # nicht frei, weil es einen Termin gibt
     assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Anders"})["note"]["note"] == "Alt"
     assert a.api("PUT", "note", {"date": str(day), "stands": [1], "note": "", "old": "Alt"})["note"] is None
+
+
+def test_manual_status_and_event_owner():
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    info = lambda: a.api("GET", f"calendar?month={day:%Y-%m}")["days"]["1"][str(day)]
+    st = lambda c, s, **kw: c.api("PUT", "day", {"date": str(day), "status": s, "stands": [1]} | kw)
+    st(b, "partial", persons=3)
+    assert (info()["by"], info()["extra"]) == (2, 3)
+    st(a, "partial")
+    assert (info()["by"], info()["extra"]) == (1, 3)
+    st(b, None)
+    assert info()["by"] is None and info()["manual"] is None
+    st(b, "full")
+    a.api("POST", "events", ev(day))
+    own = lambda: db.one("SELECT by_user, by_name FROM events WHERE id=1")
+    db.run("UPDATE events SET by_user=NULL, by_name='x@example.org'")
+    a.api("PUT", "events/1", ev(day))  # ohne Angabe unverändert
+    assert own() == {"by_user": None, "by_name": "x@example.org"}
+    a.api("PUT", "events/1", ev(day, by=None))
+    assert own()["by_name"] == "x@example.org"
+    a.api("PUT", "events/1", ev(day, by=2))
+    assert own() == {"by_user": 2, "by_name": ""}
+    b.api("PUT", "events/1/owner", {"by": 1})
+    assert own()["by_user"] == 1
+    for bad in (99, "1", True):
+        a.api("PUT", "events/1/owner", {"by": bad}, code=404)
+    C().api("PUT", "events/1/owner", {"by": 1}, code=401)
+    a.api("DELETE", "admin/users/2")
+    assert info()["by"] is None and info()["manual"] == "full"

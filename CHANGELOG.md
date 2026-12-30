@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.11.0
+- Von Hand gesetzter Status und belegte Plätze zeigen farbig, wer sie eingetragen hat
+- „Eingetragen von“ lässt sich bei Terminen nachträglich zuordnen
+
 ## 1.10.0
 - Wird ein Stand auf „Frei“ gestellt, lässt sich seine Notiz gleich mit löschen
 - Kräftigeres Notizsymbol im Kalender

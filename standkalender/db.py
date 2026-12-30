@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -137,6 +137,8 @@ def migrate():
         if v < 9:
             _conn.execute("CREATE TABLE day_notes(stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE, date TEXT NOT NULL, "
                           "note TEXT NOT NULL, by_name TEXT NOT NULL, changed TEXT NOT NULL, PRIMARY KEY(stand_id, date))")
+        if v < 10:  # wer den Status oder die belegten Plätze von Hand gesetzt hat
+            _conn.execute("ALTER TABLE day_status ADD COLUMN by_user INTEGER REFERENCES users(id) ON DELETE SET NULL")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

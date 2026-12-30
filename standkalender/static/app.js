@@ -443,15 +443,28 @@ function eventRow(e, edit) {
   const link = e.request && h`<p class="rq">${reqLink(e)}</p>`;
   return edit ? h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}">${c}</button>${link}` : h`<div class="ev">${c}</div>${link}`;
 }
-const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => eventRow(e, edit)) : !ups.length && h`<p class="mut">Keine Termine</p>`}</div>${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => eventRow(e, edit))}</div>`}`;
+/* Von Hand gesetzter Status, dargestellt wie ein Termin. Ältere Einträge ohne Person lassen sich im Fenster übernehmen. */
+function manualRow(x, id) {
+  if (!x.manual) return '';
+  const u = byId(x.by), seats = x.manual === 'partial' && x.extra > 0;
+  return h`<div class="ev"><span><b>Ganzer Tag</b></span><i ${u && raw(`style="background:${esc(u.color)}"`)}></i><span><b>${seats ? 'Von Hand belegt' : `Von Hand auf „${NAMES[x.manual]}“ gesetzt`}</b>${seats && h`<br><small class="mut">${people(x.extra)}</small>`}${u ? h`<br>${tag(u)}` : id && h`<br><button type="button" class="lnk" data-do="mine" data-id="${id}">Mir zuordnen</button>`}</span></div>`;
+}
+A.mine = async d => {
+  const x = S.cal.days[d.id][S.day];
+  await api('PUT', 'day', { date: S.day, status: x.manual, stands: [+d.id], ...x.manual === 'partial' && { persons: x.extra } });
+  await V.kalender(); toast('Zugeordnet');
+};
+/* Wer den Termin eingetragen hat, auch nachträglich wählbar. */
+const ownerIn = (e, attrs) => h`<label>Eingetragen von<select ${raw(attrs)}><option value="">${!e.by_user && e.by_name || 'Nicht angegeben'}</option>${S.cal.users.map(u => h`<option value="${u.id}" ${raw(u.id === e.by_user ? 'selected' : '')}>${u.name}</option>`)}</select></label>`;
+const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => eventRow(e, edit)) : !ups.length && !x.manual && h`<p class="mut">Keine Termine</p>`}</div>${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => eventRow(e, edit))}</div>`}`;
 /* Informationen zum gewählten Tag, nur zur Ansicht. */
 function dayInfo() {
   const d = S.day, t = S.cal.hours[wday(d)], off = awayOn(d);
   return h`<div><h2>${long(d)}</h2>${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${picked().map(s => {
     const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = S.cal.requests.filter(r => r.stand_id === s.id && r.start.slice(0, 10) === d);
-    const why = x.status !== 'closed' ? '' : x.manual ? 'Von Hand auf „Geschlossen“ gestellt' : x.closure || (t.open ? 'Der Stand ist an diesem Wochentag nicht buchbar' : 'Kein buchbarer Wochentag');
-    const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : x.extra > 0 ? `, davon ${x.extra} von Hand eingetragen` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit', x.manual && x.status !== 'closed' && 'Status von Hand gesetzt'].filter(Boolean);
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${NAMES[x.status]}</span></div><p class="mut pre">${lines.join('\n')}</p>${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
+    const why = x.status !== 'closed' ? '' : x.manual ? '' : x.closure || (t.open ? 'Der Stand ist an diesem Wochentag nicht buchbar' : 'Kein buchbarer Wochentag');
+    const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${NAMES[x.status]}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
     ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken. Mehrere Tage wählst du mit ${CTRL} + Klick aus.</p>`;
 }
@@ -464,7 +477,7 @@ function dayPanel() {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d);
     return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(x.manual === k ? 'selected' : '')}>${n}</option>`)}</select></label>
     ${x.manual === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${x.extra || ''}" placeholder="freiwillig"></label>${x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
-    ${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
+    ${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
   })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>${awayBox(d)}`;
 }
 /* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
@@ -585,6 +598,7 @@ async function dropNotes(l) {
 }
 const CHG = {
   away: e => api('PUT', 'absence', { date: S.day, on: e.checked, user: +e.dataset.id }),
+  owner: e => api('PUT', `events/${e.dataset.id}/owner`, { by: +e.value || null }),
   status: e => api('PUT', 'day', { date: S.day, status: e.value || null, stands: [+e.dataset.id] }),
   seats: e => api('PUT', 'day', { date: S.day, status: 'partial', persons: Number(e.value || 0), stands: [+e.dataset.id] }),
   allStatus: e => e.value === '-' ? null : api('PUT', 'day', { date: S.day, status: e.value || null, stands: picked().map(s => s.id) }),
@@ -592,7 +606,7 @@ const CHG = {
 document.addEventListener('change', e => { const k = e.target.dataset?.chg; if (k) guarded(async () => {
   let again = false;
   try {
-    await saving; const r = await CHG[k](e.target); toast(k === 'away' ? 'Gespeichert' : 'Status gespeichert');
+    await saving; const r = await CHG[k](e.target); toast(['away', 'owner'].includes(k) ? 'Gespeichert' : 'Status gespeichert');
     if (r?.notes?.length) { again = true; await dropNotes(r.notes); }
   } finally { await V.kalender(); if (again) openDay(); }
 }, null, []); });
@@ -605,19 +619,20 @@ function eventForm(e) {
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${s.name}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
   ${many ? h`<div class="two"><label>Beginn${timeIn('st', from.slice(11, 16), 'Beginn')}</label><label>Ende${timeIn('et', to.slice(11, 16), 'Ende')}</label></div>` : [['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && !many && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
-  <label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
+  ${e && ownerIn(e, 'name="by"')}<label>Notiz (nur intern)<textarea name="note" rows="2" maxlength="2000">${e?.note}</textarea></label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
 A.newEvent = () => { leave(); eventForm(); };
 A.event = d => {
   leave();
   const e = S.cal.events[+d.i];
   if (!e.recurring && !e.all_day) return eventForm(e);
-  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.request && h`<p>${reqLink(e)}</p>`}${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p><div class="row wrap"><button class="b p" data-do="back">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
+  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.request && h`<p>${reqLink(e)}</p>`}${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p>${ownerIn(e, `data-chg="owner" data-id="${+e.id}"`)}<div class="row wrap"><button class="b p" data-do="back">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
 };
 A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return; await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await done(); };
 F.event = async f => {
   const d = formData(f), id = f.dataset.id;
   d.stand = +d.stand; d.repeat = +d.repeat || 0; d.persons = +d.persons || 0;
+  if ('by' in d) d.by = +d.by || null;
   const many = d.sd === undefined; if (many) d.dates = marked();
   d.start = `${many ? d.dates[0] : isoDate(d.sd)}T${d.st}`; d.end = `${many ? d.dates[0] : isoDate(d.ed)}T${d.et}`; if (d.until) d.until = isoDate(d.until);
   try { await api(id ? 'PUT' : 'POST', id ? 'events/' + id : 'events', { ...d, force: f.dataset.force === '1' }); } catch (e) {

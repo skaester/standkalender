@@ -825,7 +825,7 @@ def set_day():
             count = 0 if status != "partial" else old["persons"] if old else persons or 0
             db.run("DELETE FROM day_status WHERE stand_id=? AND date=?", sid, day)
             if status:
-                db.run("INSERT INTO day_status(stand_id, date, status, persons) VALUES(?,?,?,?)", sid, day, status, count)
+                db.run("INSERT INTO day_status(stand_id, date, status, persons, by_user) VALUES(?,?,?,?,?)", sid, day, status, count, g.user["id"])
     return ok(notes=free_notes(ids, days) if status in (None, "free") else [])
 
 
@@ -1004,6 +1004,26 @@ def edit_event(eid):
         if s["id"] != e["stand_id"]:
             db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
         events.save(s["id"], e["href"], cal)
+        if "by" in d:
+            set_owner(eid, d["by"])
+    return ok()
+
+
+def set_owner(eid, uid):
+    """Ordnet einen Termin einem Benutzer zu, None hebt die Zuordnung auf."""
+    if uid is None:
+        db.run("UPDATE events SET by_user=NULL WHERE id=?", eid)
+        return
+    if type(uid) is not int:
+        raise Err("Benutzer nicht gefunden.", 404)
+    db.run("UPDATE events SET by_user=?, by_name='' WHERE id=?", fetch("users", uid)["id"], eid)
+
+
+@app.put("/api/events/<int:eid>/owner")
+@need()
+def event_owner(eid):
+    fetch("events", eid)
+    set_owner(eid, body().get("by"))
     return ok()
 
 
