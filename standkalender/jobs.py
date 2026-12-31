@@ -1,7 +1,9 @@
-"""Hintergrundaufgaben: E-Mail-Versand, Löschfristen, tägliches Backup."""
+"""Hintergrundaufgaben: E-Mail-Versand, Erinnerungen, Löschfristen, automatisches Backup."""
 import calendar
 import datetime as dt
+import json
 import logging
+import os
 import smtplib
 import ssl
 import threading
@@ -53,6 +55,67 @@ def send_mails():
                 db.run("DELETE FROM outbox WHERE id=?", m["id"])
             else:
                 db.run("UPDATE outbox SET tries=tries+1, next=? WHERE id=?", time.time() + 60 * 2 ** m["tries"], m["id"])
+
+
+REMIND_HOUR = 7  # Erinnerungen gehen morgens raus
+NOBODY_DAYS = [7]  # so früh werden die Empfänger angeschrieben, wenn niemand verantwortlich ist
+
+
+def describe(e, stand, left):
+    """Angaben zu einem Termin. Bei Gästen steht statt des Namens nur, dass es eine Anmeldung ist."""
+    start, end = (dt.datetime.fromisoformat(e[k]) for k in ("start", "end"))
+    day = lambda d: f"{events.WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}"
+    if e["all_day"]:
+        at = "ganztägig"
+    elif end.date() > start.date():
+        at = f"{start:%H:%M} Uhr bis {day(end)}, {end:%H:%M} Uhr"
+    else:
+        at = f"{start:%H:%M} bis {end:%H:%M} Uhr"
+    count, note = events.people(e["persons"]), events.split_link(e["note"])[0].strip()
+    soon = {0: "Heute", 1: "Morgen"}.get(left, f"In {left} Tagen")
+    lines = [f"{soon}: {day(start)}, {at}", "Anmeldung eines Gastes" if e["external"] else e["title"], stand, count,
+             note and note != count and f"Notiz: {note}"]
+    return "\n".join(x for x in lines if x)
+
+
+def reminders():
+    """Einmal am Morgen: jede verantwortliche Person bekommt ihre anstehenden Termine in einer E-Mail."""
+    now = events.now()
+    today = now.date()
+    if now.hour < REMIND_HOUR or db.get("last_reminder") == today.isoformat() or not db.get("smtp")["host"]:
+        return
+    begin, found = dt.datetime.combine(today, dt.time()), {}
+    with db.tx():
+        db.put("last_reminder", today.isoformat())
+        db.run("DELETE FROM reminded WHERE date<?", today.isoformat())
+        stands = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM stands WHERE active=1")}
+        users = {u["id"]: u for u in db.all("SELECT id, name, email, remind FROM users")}
+        for e in events.between(list(stands), begin, begin + dt.timedelta(days=8)):
+            u, day = users.get(e["resp"]), e["start"][:10]
+            left = (dt.date.fromisoformat(day) - today).days
+            if left < 0 or e["end"] <= now.strftime(events.FMT) or not (u or db.get("notify")):
+                continue
+            # Ein verpasster Zeitpunkt wird nachgeholt, aber nur der letzte.
+            due = min((d for d in (json.loads(u["remind"]) if u else NOBODY_DAYS) if d >= left), default=None)
+            key = (e["id"], u["id"] if u else 0, day, due)
+            if due is None or db.one("SELECT 1 FROM reminded WHERE event_id=? AND user_id=? AND date=? AND days=?", *key):
+                continue
+            db.run("INSERT INTO reminded VALUES(?,?,?,?)", *key)
+            found.setdefault(key[1], []).append(describe(e, stands[e["stand_id"]], left))
+        base = os.environ.get("BASE_URL", "").rstrip("/")
+        for uid, items in found.items():
+            many, info = len(items) > 1, "\n\n".join(items)
+            link = f"\n\nKalender öffnen: {base}/intern#kalender" if base else ""
+            if uid:
+                u = users[uid]
+                queue(u["email"], f"Erinnerung: {len(items)} Termine" if many else "Erinnerung an deinen Termin",
+                      f"Hallo {u['name']},\n\ndu bist für {'diese Termine' if many else 'diesen Termin'} verantwortlich:\n\n{info}{link}\n\n"
+                      "Wann du erinnert wirst, stellst du im internen Bereich unter „Mein Konto“ ein.\n")
+            else:
+                for rcpt in db.get("notify"):
+                    queue(rcpt, f"Niemand verantwortlich: {len(items)} Termine" if many else "Niemand verantwortlich für einen Termin",
+                          f"Für {'diese Termine' if many else 'diesen Termin'} ist noch niemand verantwortlich:\n\n{info}{link}\n\n"
+                          "Öffne den Termin im Kalender und wähle dort eine verantwortliche Person aus.\n")
 
 
 def cleanup():
@@ -112,7 +175,7 @@ def backup_failed(e):
 
 def loop():
     while True:
-        for job in (send_mails, cleanup, daily_backup):
+        for job in (reminders, send_mails, cleanup, daily_backup):
             try:
                 job()
             except Exception as e:

@@ -25,6 +25,7 @@ from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import backup, db, events, jobs
+from .events import WEEKDAYS, people, split_link
 
 PH = PasswordHasher()
 DUMMY = PH.hash("unbenutzt")
@@ -34,7 +35,6 @@ VERSION = (Path(__file__).parent.parent / "VERSION").read_text().strip()
 CONTROL = Path(os.environ.get("CONTROL_DIR", "/control"))
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 STATUS = ("free", "partial", "full", "closed")
-WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 
 class Throttle:
@@ -239,7 +239,7 @@ def login_session(user, login=False):
 
 def me(u):
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
-            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"]))}
+            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"])}
 
 
 PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d94a3d", "#a3821a", "#64748b", "#b5388a")
@@ -345,7 +345,7 @@ def stands_public():
 def public_config():
     today, guests = events.now().date(), db.get("guest_booking")
     return ok(org=db.get("org"), guests=guests, stands=stands_public() if guests else [], hours=db.get("hours") if guests else [], today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), weeks=db.get("weeks"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -611,10 +611,6 @@ def cancel_do():
     return ok()
 
 
-def people(n):
-    return "" if not n else "1 Person" if n == 1 else f"{n} Personen"
-
-
 def req_span(r):
     """Zeitraum einer Anfrage. Ohne eigene Uhrzeit gilt die aktuell eingestellte Schießzeit des Tages."""
     start, end = (dt.datetime.fromisoformat(r[k]) for k in ("start", "end"))
@@ -704,7 +700,18 @@ def logout():
 @app.get("/api/me")
 @need(fresh=True)
 def get_me():
-    return ok(me=me(g.user))
+    return ok(me=me(g.user), mail=bool(db.get("smtp")["host"]))
+
+
+@app.put("/api/me/remind")
+@need()
+def set_remind():
+    """Tage vor einem Termin, an denen eine Erinnerung kommt. Eine leere Liste schaltet sie aus."""
+    days = body().get("days")
+    if not isinstance(days, list) or any(type(x) is not int or not 1 <= x <= 7 for x in days):
+        raise Err("Bitte Zeitpunkte von 1 bis 7 Tagen wählen.")
+    db.run("UPDATE users SET remind=? WHERE id=?", json.dumps(sorted(set(days))), g.user["id"])
+    return ok()
 
 
 @app.post("/api/me/password")
@@ -789,12 +796,6 @@ def request_ids(since):
         if e:
             out[e["id"]] = r["id"]
     return out
-
-
-def split_link(note):
-    """Trennt den Link zur Anfrage ab. Er steht nur für die Handys in der Beschreibung."""
-    m = re.search(r"\n*Anfrage öffnen: \S+/intern#anfragen/\d+\s*$", note)
-    return (note[:m.start()], m[0].strip()) if m else (note, "")
 
 
 NOT_RELEASED = "An diesem Wochentag ist der Stand nicht freigegeben."
@@ -915,11 +916,38 @@ def events_at(sid, start, end, skip=None):
     return [e for e in events.between([sid], start, end, skip) if not e["signup"]]
 
 
-def clash(sid, start, end, force, skip=None):
+def clash(sid, start, end, force, skip=None, warn=""):
+    """Fragt bei Überschneidungen und beim Hinweis warn nach."""
     found = events_at(sid, start, end, skip)
-    if found and force is not True:
-        raise Err("Zu dieser Zeit ist der Stand schon belegt.", 409, conflicts=[
+    if (found or warn) and force is not True:
+        raise Err(" ".join(x for x in (found and "Zu dieser Zeit ist der Stand schon belegt.", warn) if x), 409, conflicts=[
             {k: e[k] for k in ("title", "start", "end")} for e in found[:5]])
+
+
+def person(uid):
+    """Prüft die Angabe zur verantwortlichen Person, None heißt niemand."""
+    if uid is None:
+        return None
+    if type(uid) is not int:
+        raise Err("Benutzer nicht gefunden.", 404)
+    return fetch("users", uid)["id"]
+
+
+def no_time(uid, spans):
+    """Hinweis, wenn die verantwortliche Person an einem der Tage „Keine Zeit“ eingetragen hat."""
+    off = {r["date"] for r in db.all("SELECT date FROM absences WHERE user_id=?", uid)} if uid else ()
+    hit = set()
+    for start, end in spans if off else ():
+        day = start.date()
+        while day <= max(start, end - dt.timedelta(minutes=1)).date():
+            if day.isoformat() in off:
+                hit.add(day)
+            day += dt.timedelta(days=1)
+    if not hit:
+        return ""
+    days = [f"{x:%d.%m.%Y}" for x in sorted(hit)]
+    more = f" und {len(days) - 5} weiteren" if len(days) > 5 else ""
+    return f"{fetch('users', uid)['name']} hat am {', '.join(days[:5])}{more} keine Zeit."
 
 
 @app.post("/api/events")
@@ -935,14 +963,17 @@ def add_event():
         repeat, until = number(d, "repeat", 1, 4, "Wiederholung"), date(d.get("until"))
         if not start.date() < until <= start.date() + dt.timedelta(days=1100):
             raise Err("Bitte ein Enddatum innerhalb von drei Jahren wählen.")
+    resp = person(d["resp"]) if "resp" in d else g.user["id"]
     with db.tx():
-        at = (start, end)
-        while at[0].date() <= (until or start.date()):
-            clash(s["id"], *at, d.get("force"))
-            if not repeat:
-                break
-            at = tuple(x + dt.timedelta(weeks=repeat) for x in at)
-        return ok(id=events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons, by=g.user["id"]))
+        spans = [(start, end)]
+        while repeat and (spans[-1][0] + dt.timedelta(weeks=repeat)).date() <= until:
+            spans.append(tuple(x + dt.timedelta(weeks=repeat) for x in spans[-1]))
+        warn = no_time(resp, spans)
+        for at in spans:
+            clash(s["id"], *at, d.get("force"), warn=warn)
+        eid = events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons, by=g.user["id"])
+        db.run("UPDATE events SET resp=? WHERE id=?", resp, eid)
+        return ok(id=eid)
 
 
 @app.put("/api/events/<int:eid>")
@@ -955,37 +986,38 @@ def edit_event(eid):
     start, end = span(d)
     title, note = text(d, "title", "Titel"), split_link(text(d, "note", "Notiz", 2000, need=False))[0]
     with db.tx():
+        resp = person(d["resp"]) if "resp" in d else e["resp"]
+        moved = (resp, start.date(), end.date()) != (e["resp"], *(dt.date.fromisoformat(e[k][:10]) for k in ("start", "end")))
+        warn = no_time(resp, [(start, end)]) if moved else ""
         if not e["signup"]:
-            clash(s["id"], start, end, d.get("force"), skip=eid)
+            clash(s["id"], start, end, d.get("force"), skip=eid, warn=warn)
+        elif warn and d.get("force") is not True:
+            raise Err(warn, 409, conflicts=[])
         persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else e["persons"]
         if e["persons"] and persons and note == people(e["persons"]):
             note = people(persons)  # Notiz aus der Anfrage, sie steht auch auf den Handys
         note = "\n".join(x for x in (note, split_link(e["note"])[1]) if x)
         cal = events.build(title, note, start, end, old=e["ical"])
-        db.run("UPDATE events SET persons=? WHERE id=?", persons, eid)
+        db.run("UPDATE events SET persons=?, resp=? WHERE id=?", persons, resp, eid)
         if s["id"] != e["stand_id"]:
             db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
         events.save(s["id"], e["href"], cal)
-        if "by" in d:
-            set_owner(eid, d["by"])
     return ok()
 
 
-def set_owner(eid, uid):
-    """Ordnet einen Termin einem Benutzer zu, None hebt die Zuordnung auf."""
-    if uid is None:
-        db.run("UPDATE events SET by_user=NULL WHERE id=?", eid)
-        return
-    if type(uid) is not int:
-        raise Err("Benutzer nicht gefunden.", 404)
-    db.run("UPDATE events SET by_user=?, by_name='' WHERE id=?", fetch("users", uid)["id"], eid)
-
-
-@app.put("/api/events/<int:eid>/owner")
+@app.put("/api/events/<int:eid>/resp")
 @need()
-def event_owner(eid):
-    fetch("events", eid)
-    set_owner(eid, body().get("by"))
+def event_resp(eid):
+    """Verantwortliche Person allein ändern, für Serien und ganztägige Termine."""
+    d, e = body(), fetch("events", eid)
+    resp = person(d.get("resp"))
+    today = dt.datetime.combine(events.now().date(), dt.time())
+    spans = [tuple(dt.datetime.fromisoformat(x[k]) for k in ("start", "end"))
+             for x in events.between([e["stand_id"]], today, today + dt.timedelta(days=400)) if x["id"] == eid] if resp else []
+    warn = no_time(resp, spans)
+    if warn and d.get("force") is not True:
+        raise Err(warn, 409, conflicts=[])
+    db.run("UPDATE events SET resp=? WHERE id=?", resp, eid)
     return ok()
 
 
@@ -1384,6 +1416,13 @@ def save_mail():
 @need("admin")
 def save_guest_booking():
     db.put("guest_booking", body().get("on") is True)
+    return ok()
+
+
+@app.put("/api/admin/weeks")
+@need("admin")
+def save_weeks():
+    db.put("weeks", body().get("on") is True)
     return ok()
 
 

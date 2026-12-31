@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -44,6 +44,7 @@ DEFAULTS = {
     "retention_days": 30,
     "retention_rejected_days": 7,
     "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
+    "weeks": False,  # Kalenderwochen in beiden Kalendern
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
     "backup_every": "daily",  # daily, weekly oder monthly
@@ -139,6 +140,14 @@ def migrate():
                           "note TEXT NOT NULL, by_name TEXT NOT NULL, changed TEXT NOT NULL, PRIMARY KEY(stand_id, date))")
         if v < 10:  # wer den Status oder die belegten Plätze von Hand gesetzt hat
             _conn.execute("ALTER TABLE day_status ADD COLUMN by_user INTEGER REFERENCES users(id) ON DELETE SET NULL")
+        if v < 11:  # wer sich um den Termin kümmert. Bisher eingetragene Personen werden übernommen.
+            _conn.execute("ALTER TABLE events ADD COLUMN resp INTEGER REFERENCES users(id) ON DELETE SET NULL")
+            _conn.execute("UPDATE events SET resp=by_user")
+            # Erinnerungen: Tage vor dem Termin, leer = aus
+            _conn.execute("ALTER TABLE users ADD COLUMN remind TEXT NOT NULL DEFAULT '[1]'")
+            # Schon verschickte Erinnerungen, user_id 0 = an die Empfänger, weil niemand verantwortlich ist
+            _conn.execute("CREATE TABLE reminded(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, "
+                          "date TEXT NOT NULL, days INTEGER NOT NULL, PRIMARY KEY(event_id, user_id, date, days))")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import re
 import time
 import uuid
 from zoneinfo import ZoneInfo
@@ -13,10 +14,21 @@ from . import db
 
 TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
 FMT = "%Y-%m-%dT%H:%M"
+WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 
 def now():
     return dt.datetime.now(TZ).replace(tzinfo=None)
+
+
+def people(n):
+    return "" if not n else "1 Person" if n == 1 else f"{n} Personen"
+
+
+def split_link(note):
+    """Trennt den Link zur Anfrage ab. Er steht nur für die Handys in der Beschreibung."""
+    m = re.search(r"\n*Anfrage öffnen: \S+/intern#anfragen/\d+\s*$", note)
+    return (note[:m.start()], m[0].strip()) if m else (note, "")
 
 
 def local(value):
@@ -102,7 +114,7 @@ def build(title, note, start, end, old=None, repeat=None, until=None):
 
 
 def save(stand_id, href, text, external=None, by=None):
-    """Legt einen Termin an oder ersetzt ihn. by: Benutzer, der ihn neu einträgt."""
+    """Legt einen Termin an oder ersetzt ihn. by: Benutzer, der ihn neu einträgt und zunächst verantwortlich ist."""
     f = parse(text)
     with db.tx() as c:
         dup = db.one("SELECT href FROM events WHERE stand_id=? AND uid=? AND href<>?", stand_id, f["uid"], href)
@@ -117,7 +129,7 @@ def save(stand_id, href, text, external=None, by=None):
                       "external=? WHERE id=?", vals + (old["id"],))
             return old["id"]
         return c.execute("INSERT INTO events(uid,title,note,start,end,all_day,recurring,ical,modified,external,"
-                         "stand_id,href,by_user) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href, by)).lastrowid
+                         "stand_id,href,by_user,resp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", vals + (stand_id, href, by, by)).lastrowid
 
 
 def create(stand_id, *args, external=0, signup=0, persons=0, by=None, by_name="", **kw):
@@ -184,7 +196,7 @@ def between(stand_ids, first, last, skip=None):
     for e in rows:
         if e["id"] == skip:
             continue
-        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external", "signup", "persons", "by_user", "by_name")}
+        base = {k: e[k] for k in ("id", "stand_id", "title", "note", "all_day", "recurring", "external", "signup", "persons", "by_user", "by_name", "resp")}
         if not e["recurring"]:
             out.append(base | {"start": e["start"], "end": e["end"]})
             continue

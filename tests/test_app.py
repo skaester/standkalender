@@ -849,6 +849,15 @@ def test_guest_booking_switch():
     assert pub(day) == "partial"
 
 
+def test_calendar_weeks_switch():
+    a = user()
+    b = user("zwei@example.org", "user")
+    assert C().api("GET", "public/config")["weeks"] is False
+    b.api("PUT", "admin/weeks", {"on": True}, code=403)
+    a.api("PUT", "admin/weeks", {"on": True})
+    assert C().api("GET", "public/config")["weeks"] is True
+
+
 def test_nobody_available():
     a = user()
     b, day = user("zwei@example.org", "user"), monday()
@@ -948,21 +957,113 @@ def test_manual_status_and_event_owner():
     assert info()["by"] is None and info()["manual"] is None
     st(b, "full")
     a.api("POST", "events", ev(day))
-    own = lambda: db.one("SELECT by_user, by_name FROM events WHERE id=1")
-    db.run("UPDATE events SET by_user=NULL, by_name='x@example.org'")
+    own = lambda: db.one("SELECT by_user, resp FROM events WHERE id=1")
+    assert own() == {"by_user": 1, "resp": 1}
+    a.api("PUT", "events/1", ev(day, resp=2))
     a.api("PUT", "events/1", ev(day))  # ohne Angabe unverändert
-    assert own() == {"by_user": None, "by_name": "x@example.org"}
-    a.api("PUT", "events/1", ev(day, by=None))
-    assert own()["by_name"] == "x@example.org"
-    a.api("PUT", "events/1", ev(day, by=2))
-    assert own() == {"by_user": 2, "by_name": ""}
-    b.api("PUT", "events/1/owner", {"by": 1})
-    assert own()["by_user"] == 1
+    assert own() == {"by_user": 1, "resp": 2}
+    a.api("PUT", "events/1", ev(day, resp=None))
+    assert own()["resp"] is None
+    b.api("PUT", "events/1/resp", {"resp": 2})
+    assert own()["resp"] == 2
     for bad in (99, "1", True):
-        a.api("PUT", "events/1/owner", {"by": bad}, code=404)
-    C().api("PUT", "events/1/owner", {"by": 1}, code=401)
+        a.api("PUT", "events/1/resp", {"resp": bad}, code=404)
+        a.api("PUT", "events/1", ev(day, resp=bad), code=404)
+        a.api("POST", "events", ev(day, "15:00", "16:00", resp=bad), code=404)
+    C().api("PUT", "events/1/resp", {"resp": 1}, code=401)
     a.api("DELETE", "admin/users/2")
-    assert info()["by"] is None and info()["manual"] == "full"
+    assert info()["by"] is None and info()["manual"] == "full" and own()["resp"] is None
+
+
+def test_responsible_without_time():
+    a = user()
+    user("zwei@example.org", "user")
+    day = monday()
+    later = day + dt.timedelta(days=7)
+    a.api("PUT", "absence", {"date": str(later), "on": True, "user": 2})
+    a.api("POST", "events", ev(day, resp=2))
+    r = a.api("PUT", "events/1", ev(later, resp=2), code=409)
+    assert "keine Zeit" in r["error"] and r["conflicts"] == []
+    a.api("PUT", "events/1", ev(later, resp=1))
+    a.api("PUT", "events/1/resp", {"resp": 2}, code=409)
+    a.api("PUT", "events/1/resp", {"resp": 2, "force": True})
+    a.api("PUT", "events/1", ev(later, title="Nur der Titel"))  # keine erneute Rückfrage
+    r = a.api("POST", "events", ev(day, repeat=1, until=str(later), resp=2), code=409)  # beides in einem Hinweis
+    assert "keine Zeit" in r["error"] or r["conflicts"]
+    r = a.api("POST", "events", ev(later, resp=2), code=409)
+    assert "schon belegt" in r["error"] and "keine Zeit" in r["error"] and len(r["conflicts"]) == 1
+    a.api("POST", "events", ev(day, repeat=1, until=str(later), resp=2, force=True))
+    assert db.one("SELECT resp FROM events WHERE recurring=1")["resp"] == 2
+
+
+def test_reminders(monkeypatch):
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    at = lambda d, hour=8: monkeypatch.setattr(events, "now", lambda: dt.datetime.combine(d, dt.time(hour)))
+    def run():
+        jobs.reminders()
+        out = {m["rcpt"]: m["subject"] + "\n" + m["body"] for m in db.all("SELECT * FROM outbox ORDER BY id")}
+        db.run("DELETE FROM outbox")
+        return out
+    before = lambda n: day - dt.timedelta(days=n)
+    assert a.api("GET", "me")["me"]["remind"] == [1]
+    for bad in (None, [0], [8], ["1"], [True], 1):
+        b.api("PUT", "me/remind", {"days": bad}, code=400)
+    b.api("PUT", "me/remind", {"days": [7, 1, 7]})
+    assert b.api("GET", "me")["me"]["remind"] == [1, 7]
+    a.api("POST", "events", ev(day, title="Training", note="Schlüssel holen", persons=5, resp=2))
+    a.api("POST", "events", ev(day, "13:00", "14:00", title="Zeile\nzwei", resp=1))
+    a.api("POST", "events", ev(day, "15:00", "16:00", title="Verwaist", resp=None))
+    at(before(7))
+    assert run() == {} and db.get("last_reminder") is None  # ohne E-Mail-Versand ist nichts erledigt
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    a.api("POST", "requests/1/confirm", {"force": True})
+    db.run("DELETE FROM outbox")
+    at(before(8), 9)
+    assert run() == {}
+    at(before(7), 6)
+    assert run() == {}
+    at(before(7), 7)
+    m = run()
+    assert set(m) == {"zwei@example.org", "admin@example.org", "extra@example.org"}
+    assert all(x in m["zwei@example.org"] for x in ("Training", "Schlüssel holen", "5 Personen", "10:00 bis 12:00 Uhr", "In 7 Tagen"))
+    assert "Verwaist" not in m["zwei@example.org"] and "Niemand verantwortlich" in m["extra@example.org"] and "Training" not in m["extra@example.org"]
+    assert run() == {}
+    at(before(6))
+    assert run() == {}
+    at(before(1))
+    m = run()
+    assert set(m) == {"zwei@example.org", "admin@example.org"} and "Morgen" in m["zwei@example.org"]
+    text = m["admin@example.org"]  # zwei Termine in einer E-Mail, der Gast ohne Namen
+    assert "2 Termine" in text and "Anmeldung eines Gastes" in text and not any(x in text for x in ("Muster", "max@", "5550142", "#anfragen"))
+    a.api("PUT", "events/1", ev(day, title="Training", resp=1))  # neue Person wird am Tag selbst noch erinnert
+    a.api("PUT", "me/remind", {"days": []})
+    at(day)
+    assert run() == {}
+    a.api("PUT", "me/remind", {"days": [3]})
+    db.put("last_reminder", "")
+    assert "Heute" in run()["admin@example.org"]
+
+
+def test_reminder_series_and_migration(monkeypatch):
+    a, day = user(), monday()
+    mail_setup()
+    a.api("POST", "events", ev(day, repeat=1, until=str(day + dt.timedelta(days=14))))
+    for n in range(3):
+        for back, count in ((2, 0), (1, 1)):
+            now = dt.datetime.combine(day + dt.timedelta(days=7 * n - back), dt.time(8))
+            monkeypatch.setattr(events, "now", lambda now=now: now)
+            jobs.reminders()
+            assert db.one("SELECT count(*) n FROM outbox")["n"] == count
+            db.run("DELETE FROM outbox")
+    # Version 10 kannte nur die Person, die den Termin eingetragen hat
+    db.run("DROP TABLE reminded")
+    db.run("ALTER TABLE events DROP COLUMN resp")
+    db.run("ALTER TABLE users DROP COLUMN remind")
+    db.run("PRAGMA user_version=10")
+    db.close()
+    assert db.one("SELECT resp FROM events")["resp"] == 1 and db.one("SELECT remind FROM users")["remind"] == "[1]"
 
 
 def test_only_released_stands():

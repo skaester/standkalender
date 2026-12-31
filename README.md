@@ -8,6 +8,7 @@ Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Lä
 - Eine Anfrage gilt für die ganze Schießzeit des Tages, mehrere Gruppen am selben Tag sind möglich
 - 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche
 - E-Mail bei neuen Anfragen an beliebig viele Empfänger
+- Eine verantwortliche Person je Termin, mit Erinnerung per E-Mail 1 bis 7 Tage vorher
 - Abgleich mit iPhone und Android in beide Richtungen (CalDAV)
 - Helles, dunkles und System-Design
 
@@ -63,7 +64,7 @@ Täglich, wöchentlich oder monatlich automatisch, abgelegt in `/opt/standkalend
 ## Datenschutz
 
 - Kontaktdaten sind nur intern sichtbar und werden nach einstellbaren Fristen gelöscht. Backups enthalten sie bis zu ihrer eigenen Löschung.
-- Benachrichtigungen enthalten keine Kontaktdaten. Alle eingetragenen Empfänger können Anfragen über persönliche Knöpfe in der E-Mail ohne Anmeldung bestätigen oder ablehnen. Trage deshalb nur persönliche Adressen ein. Der Link gilt nur für diese eine Anfrage und zeigt keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangen nur Name und Personenzahl.
+- Benachrichtigungen und Erinnerungen enthalten keine Kontaktdaten. Alle eingetragenen Empfänger können Anfragen über persönliche Knöpfe in der E-Mail ohne Anmeldung bestätigen oder ablehnen. Trage deshalb nur persönliche Adressen ein. Der Link gilt nur für diese eine Anfrage und zeigt keine Kontaktdaten. In den Kalender und auf verbundene Handys gelangen nur Name und Personenzahl.
 - Gäste können ihren Termin über einen persönlichen Link selbst absagen, wenn das unter *System* eingeschaltet ist (Standard: aus). Der Link zeigt nur Stand, Zeit und Personenzahl.
 - Kein Tracking, keine externen Schriften oder Dienste, keine gespeicherten IP-Adressen in der Anwendung.
 - Passwörter sind mit Argon2 gehasht. Jedes Handy hat ein eigenes, sperrbares Passwort.

@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.19.0
+- Termine haben eine verantwortliche Person, sichtbar im Kalenderfeld und beim Termin; Hinweis, wenn niemand verantwortlich ist oder die Person keine Zeit hat
+- Erinnerung per E-Mail an die verantwortliche Person, 1 bis 7 Tage vorher, einstellbar unter „Mein Konto“ (Standard: 1 Tag). Ohne verantwortliche Person gehen sie 7 Tage vorher an die Empfänger unter „System“
+- Kalenderwochen im öffentlichen und internen Kalender, einschaltbar unter „System“
+
 ## 1.18.2
 - Knopf „+ Termin“ auch am Computer und Tablet entfernt, neue Termine über das Tagesfenster
 
