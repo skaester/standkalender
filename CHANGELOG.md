@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.18.1
+- Handy: Knopf „+ Termin“ über dem Kalender entfernt, neue Termine über einen langen Tipp auf den Tag
+
 ## 1.18.0
 - Handy: Standauswahl als Schieber unter dem Monat, öffentlich und intern; „+ Termin“ mittig darunter
 - Handy: Symbol für Hell und Dunkel rechts auf Höhe des Monats
