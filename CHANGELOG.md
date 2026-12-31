@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.16.1
+- Tagesfenster: „Termin an diesem Tag“ mittig unter dem Schieber
+
 ## 1.16.0
 - Tagesfenster: Standauswahl als Schieber zum Antippen und Ziehen, „Termin an diesem Tag“ direkt darunter
 
