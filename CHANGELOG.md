@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.22.1
+- Sind individuelle Termine ausgeschaltet, lassen sich nicht freigegebene Tage ohne Einträge nicht mehr auswählen und öffnen
+
 ## 1.22.0
 - Schalter „Individuelle Termine“ unter System: blendet das Anlegen eigener Termine für alle Benutzer aus, auch ICS-Import und verbundene Handys
 

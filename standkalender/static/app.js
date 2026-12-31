@@ -405,6 +405,7 @@ V.kalender = async () => {
   d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
   if (S.day.slice(0, 7) !== S.month) S.day = d.today.slice(0, 7) === S.month ? d.today : S.month + '-01';
+  if (idle(S.day)) { const l = grid(S.month).filter(s => s.slice(0, 7) === S.month && !idle(s)); S.day = l.find(s => s > S.day) || l.at(-1) || S.day; }
   drawCalendar();
 };
 const picked = () => S.cal.stands.filter(s => S.stand === 'all' || s.id === S.stand);
@@ -453,11 +454,11 @@ const span = r => `${de(r.first)} bis ${de(r.last)}`;
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
-    const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today'].filter(Boolean).join(' ');
+    const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle'].filter(Boolean).join(' ');
     const notes = picked().map(p => [p, noteOf(p.id, s)]).filter(n => n[1]), hint = notes.map(([p, n]) => picked().length > 1 ? `${p.name}: ${n.note}` : n.note).join('\n');
     const off = awayOn(s), duty = respOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, duty.who.length > 0 && `verantwortlich: ${duty.who.map(first).join(', ')}`, duty.none && 'ein Termin ohne verantwortliche Person', notes.length > 0 && 'mit Notiz'].filter(Boolean).join(', ');
-    return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${lines(s)}<span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${duty.who.slice(0, 3).map(u => h`<span class="pp rp" title="Verantwortlich: ${u.name}" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${duty.who.length > 3 && h`<span class="pp plain">+${duty.who.length - 3}</span>`}${duty.none && h`<span class="pp bad nob" title="Niemand verantwortlich">${icon('user')}Niemand</span>`}${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
+    return h`<button class="${cls}" ${raw(idle(s) ? 'aria-disabled="true" tabindex="-1"' : 'data-do="day"')} data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${lines(s)}<span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${duty.who.slice(0, 3).map(u => h`<span class="pp rp" title="Verantwortlich: ${u.name}" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${duty.who.length > 3 && h`<span class="pp plain">+${duty.who.length - 3}</span>`}${duty.none && h`<span class="pp bad nob" title="Niemand verantwortlich">${icon('user')}Niemand</span>`}${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   const load = tot.cap ? h`<span class="occ"><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span class="occ"><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`;
   page(h`${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<p>${load}</p></div><div class="split"><div><div class="wdg mut ${S.cfg.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${S.cfg.weeks && 'kw'}">${withWeeks(days, cells)}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
@@ -539,6 +540,8 @@ function eventsOn(id, d) {
 const released = (id, d) => { const t = S.cal.hours[wday(d)]; return t.open && !(t.off || []).includes(id); };
 const asksOn = (id, d) => S.cal.requests.filter(r => r.stand_id === id && r.start.slice(0, 10) === d);
 const holds = (id, d) => { const { evs, ups } = eventsOn(id, d); return released(id, d) || evs.length > 0 || ups.length > 0 || asksOn(id, d).length > 0 || !!noteOf(id, d); };
+/* Ohne eigene Termine gibt es an nicht freigegebenen Tagen ohne Einträge nichts zu tun, sie sind dann nicht wählbar. */
+const idle = d => !S.cal.own_events && !S.cal.stands.some(s => holds(s.id, d));
 const shown = d => picked().filter(s => holds(s.id, d));
 const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? 'Geschlossen, kein buchbarer Wochentag.' : 'Geschlossen, der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
 const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
@@ -668,7 +671,7 @@ let pointer = '', last = { t: 0 }, press = null, pressed = false;
 const release = () => { if (press) clearTimeout(press.timer); press = null; };
 document.addEventListener('pointerdown', e => {
   pointer = e.pointerType; pressed = false; release();
-  const b = e.target.closest?.('.g');
+  const b = e.target.closest?.('.g:not(.idle)');
   if (!b || pointer === 'mouse' || !e.isPrimary) return;
   press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
     press = null; pressed = true; navigator.vibrate?.(15);
