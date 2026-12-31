@@ -388,7 +388,7 @@ const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden
 function page(content, right = '') {
   const n = S.open;
   redraw(h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
-  <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${logoutBtn}</div>${content}</main></div>`);
+  <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}</div></div>${logoutBtn}</div>${content}</main></div>`);
   const on = $('.side a.on'); if (on) $('.side nav').scrollLeft = on.offsetLeft - 60;
 }
 

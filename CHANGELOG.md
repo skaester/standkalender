@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.18.2
+- Knopf „+ Termin“ auch am Computer und Tablet entfernt, neue Termine über das Tagesfenster
+
 ## 1.18.1
 - Handy: Knopf „+ Termin“ über dem Kalender entfernt, neue Termine über einen langen Tipp auf den Tag
 
