@@ -152,3 +152,5 @@ main .cal,main .grid{touch-action:pan-y pinch-zoom}.pub,.main{overflow-x:clip}.d
 .wdg .wk{align-self:center}
 @media(min-width:761px) and (max-width:1500px){.grid.kw .g{padding-inline:4px}.grid.kw .g .st{padding-inline:4px;font-size:11px}}
 @media(max-width:760px){.grid.kw .hd{gap:2px}.grid.kw .aw{min-width:10px}.grid.kw .aw s{width:10px}}
+.sl{display:contents}.dts{display:none}
+@media(max-width:760px){.sl{display:flex;align-items:center;gap:3px;align-self:stretch;margin-top:6px}.g .sl .st{margin:0;align-self:center;flex:1;min-width:0;width:auto}.dts{display:flex;flex:none}.dts i{width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 1px var(--bg)}.dts i+i{margin-left:-4px}.dts .no{background:var(--red)}.g .pp.rp,.g .pp.nob{display:none}}

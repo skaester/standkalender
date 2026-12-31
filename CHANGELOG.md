@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.20.1
+- Handy: Punkt der verantwortlichen Person steht im Kalenderfeld vor der Statuslinie
+
 ## 1.20.0
 - Verantwortliche Person je Stand und Tag, einstellbar im Tagesfenster; sie gilt für alle Termine ohne eigene Angabe und bekommt die Erinnerung
 
