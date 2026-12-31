@@ -8,7 +8,7 @@ Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Lä
 - Eine Anfrage gilt für die ganze Schießzeit des Tages, mehrere Gruppen am selben Tag sind möglich
 - 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche
 - E-Mail bei neuen Anfragen an beliebig viele Empfänger
-- Eine verantwortliche Person je Termin, mit Erinnerung per E-Mail 1 bis 7 Tage vorher
+- Eine verantwortliche Person je Stand und Tag oder je Termin, mit Erinnerung per E-Mail 1 bis 7 Tage vorher
 - Abgleich mit iPhone und Android in beide Richtungen (CalDAV)
 - Helles, dunkles und System-Design
 

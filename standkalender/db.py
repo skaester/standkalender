@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -148,6 +148,10 @@ def migrate():
             # Schon verschickte Erinnerungen, user_id 0 = an die Empfänger, weil niemand verantwortlich ist
             _conn.execute("CREATE TABLE reminded(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, "
                           "date TEXT NOT NULL, days INTEGER NOT NULL, PRIMARY KEY(event_id, user_id, date, days))")
+        if v < 12:  # verantwortlich für einen Stand an einem Tag. reminded: Tage vorher der letzten Erinnerung, 0 = noch keine
+            _conn.execute("CREATE TABLE day_resp(stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE, date TEXT NOT NULL, "
+                          "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, reminded INTEGER NOT NULL DEFAULT 0, "
+                          "PRIMARY KEY(stand_id, date))")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

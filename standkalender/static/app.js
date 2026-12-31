@@ -431,12 +431,16 @@ const runOn = (id, d) => S.cal.away.find(r => r.user === id && r.first <= d && d
 const shut = d => S.cal.stands.every(s => S.cal.days[s.id][d].status === 'closed');
 /* An geschlossenen Tagen bleiben Namen ausgeblendet. */
 const awayOn = d => shut(d) ? [] : S.cal.users.filter(u => runOn(u.id, d));
-/* Verantwortliche für die Termine eines Tages. none: ein noch nicht vergangener Termin hat niemanden. */
+/* Für den Stand an diesem Tag eingetragene Person. Sie gilt für alle Termine ohne eigene Angabe. */
+const dutyOf = (id, d) => S.cal.duty.find(x => x.stand_id === id && x.date === d)?.user_id;
+const dutyNow = (id, d) => d === S.day && S.draft && id in S.draft.duty ? +S.draft.duty[id] || undefined : dutyOf(id, d); // mit noch nicht Gespeichertem
+const respOf = e => byId(e.resp) || byId(dutyOf(e.stand_id, e.start.slice(0, 10)));
+/* Verantwortliche für Stände und Termine eines Tages. none: ein noch nicht vergangener Termin hat niemanden. */
 function respOn(d) {
   const l = picked().flatMap(s => { const { evs, ups } = eventsOn(s.id, d); return [...evs, ...ups]; });
-  return { who: S.cal.users.filter(u => l.some(e => e.resp === u.id)), none: l.some(orphan) };
+  return { who: S.cal.users.filter(u => l.some(e => respOf(e) === u) || picked().some(s => dutyOf(s.id, d) === u.id)), none: l.some(orphan) };
 }
-const orphan = e => !byId(e.resp) && e.end.slice(0, 10) >= S.cal.today;
+const orphan = e => !respOf(e) && e.end.slice(0, 10) >= S.cal.today;
 const noteOf = (id, d) => S.cal.notes.find(n => n.stand_id === id && n.date === d);
 const noteBy = n => n ? `Zuletzt geändert von ${n.by_name} am ${stamp(n.changed)}` : '';
 const span = r => `${de(r.first)} bis ${de(r.last)}`;
@@ -456,7 +460,7 @@ function drawCalendar() {
 }
 /* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
    Anfragen speichern für sich, danach kehrt die Ansicht mit den gesammelten Änderungen hierher zurück (S.back). */
-const draft = () => S.draft ||= { status: {}, seats: {}, mine: {}, note: {}, away: {}, ranges: [] };
+const draft = () => S.draft ||= { status: {}, seats: {}, mine: {}, note: {}, duty: {}, away: {}, ranges: [] };
 const pending = () => !!S.draft && Object.values(S.draft).some(v => Object.keys(v).length);
 function openDay() {
   const at = dlg.scrollTop, on = dlg.contains(document.activeElement) && document.activeElement.dataset, key = on && (on.chg ? `[data-chg="${on.chg}"]` : on.do ? `[data-do="${on.do}"]` : '') + (on.id ? `[data-id="${on.id}"]` : '') + (on.all ? '[data-all]' : '');
@@ -478,6 +482,7 @@ A.apply = async () => {
   S.busy = true;
   try { // Gespeichertes fällt aus dem Entwurf heraus, nach einem Fehler bleibt nur der Rest stehen.
     for (const id of noted) { merged = (await api('PUT', 'note', { date, stand: +id, note: D.note[id].v, old: D.note[id].old })).merged || merged; delete D.note[id]; }
+    for (const id of Object.keys(D.duty)) { await api('PUT', 'duty', { date, stands: [+id], user: +D.duty[id] || null }); delete D.duty[id]; }
     for (const id of new Set([...Object.keys(D.status), ...Object.keys(D.seats), ...Object.keys(D.mine)])) {
       const x = S.cal.days[id][date], status = statusOf(id);
       if (id in D.status || D.mine[id] || status === 'partial') free.push(...(await api('PUT', 'day', { date, status: status || null, stands: [+id], ...status === 'partial' && { persons: Number(D.seats[id] ?? x.extra ?? 0) } })).notes);
@@ -534,7 +539,7 @@ const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</sp
 const reqLink = e => h`<a href="#anfragen/${e.request}">Anfrage öffnen</a>`;
 /* Terminzeile, im Fenster zum Antippen. Strich und Name zeigen, wer verantwortlich ist, klein darunter, wer eingetragen oder bestätigt hat. */
 function eventRow(e, edit) {
-  const d = S.day, next = add(d, 1), u = byId(e.resp), by = byId(e.by_user)?.name || e.by_name, sub = [e.signup && 'Anmeldung', e.persons > 0 && people(e.persons), e.recurring && 'Serie', e.note !== people(e.persons) && e.note].filter(Boolean).join(' · ');
+  const d = S.day, next = add(d, 1), u = respOf(e), by = byId(e.by_user)?.name || e.by_name, sub = [e.signup && 'Anmeldung', e.persons > 0 && people(e.persons), e.recurring && 'Serie', e.note !== people(e.persons) && e.note].filter(Boolean).join(' · ');
   const c = h`<span><b>${e.all_day ? 'Ganztägig' : e.start < d ? '00:00' : e.start.slice(11)}</b>${!e.all_day && h`<br><small class="mut">bis ${e.end >= next ? '24:00' : e.end.slice(11)}</small>`}</span><i ${u && raw(`style="background:${esc(u.color)}"`)}></i><span><b>${e.title}</b>${sub && h`<br><small class="mut">${sub}</small>`}${u ? h`<br><span class="who"><u style="--u:${u.color}"></u>Verantwortlich: ${u.name}</span>${runOn(u.id, d) && h`<br><small class="err">Hat an diesem Tag keine Zeit</small>`}` : orphan(e) && h`<br><small class="err">Niemand verantwortlich</small>`}${by && h`<br><small class="mut">${e.external ? 'Bestätigt' : 'Eingetragen'} von ${by}</small>`}</span>`;
   const link = e.request && h`<p class="rq">${reqLink(e)}</p>`;
   return edit ? h`<button class="ev" data-do="event" data-i="${S.cal.events.indexOf(e)}">${c}</button>${link}` : h`<div class="ev">${c}</div>${link}`;
@@ -547,7 +552,8 @@ function manualRow(x, id) {
 }
 A.mine = d => { draft().mine[d.id] = true; openDay(); };
 /* Genau eine Person kümmert sich um den Termin und bekommt die Erinnerung. */
-const respIn = (id, attrs) => h`<label>Verantwortlich<select ${raw(attrs)}><option value="">Niemand</option>${S.cal.users.map(u => h`<option value="${u.id}" ${raw(u.id === id ? 'selected' : '')}>${u.name}</option>`)}</select></label>`;
+const nobody = (sid, d) => { const u = byId(dutyNow(sid, d)); return u ? `${u.name} (für den Stand eingetragen)` : 'Niemand'; };
+const respIn = (id, attrs, sid, d) => h`<label>Verantwortlich<select ${raw(attrs)}><option value="">${nobody(sid, d)}</option>${S.cal.users.map(u => h`<option value="${u.id}" ${raw(u.id === id ? 'selected' : '')}>${u.name}</option>`)}</select></label>`;
 const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => eventRow(e, edit)) : !ups.length && !x.manual && h`<p class="mut">Keine Termine</p>`}</div>${ups.length > 0 && h`<div><p><b>Angemeldet: ${groups(x.groups, x.persons)}</b></p>${ups.map(e => eventRow(e, edit))}</div>`}`;
 /* Informationen zum gewählten Tag, nur zur Ansicht. */
 function dayInfo() {
@@ -556,13 +562,20 @@ function dayInfo() {
     const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = asksOn(s.id, d), free = released(s.id, d);
     const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
     ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`;
 }
+const busyHint = (u, d) => u && runOn(u.id, d) && h`<small class="err">${u.name} hat an diesem Tag keine Zeit</small>`;
+const dutyLine = (id, d) => { const u = byId(dutyNow(id, d)); return u && h`<div><span class="who"><u style="--u:${u.color}"></u>Verantwortlich: ${u.name}</span>${runOn(u.id, d) && h`<br>${busyHint(u, d)}`}</div>`; };
+/* Auswahl im Tagesfenster. id fehlt im Reiter „Alle“. */
+function dutyBox(ids, d, id) {
+  const vals = new Set(ids.map(i => dutyNow(i, d) || '')), now = vals.size === 1 ? [...vals][0] : '-';
+  return h`<label>${id ? 'Verantwortlich' : 'Verantwortlich für alle Stände'}<select ${raw(id ? `data-chg="duty" data-id="${+id}"` : 'data-chg="allDuty"')}>${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Niemand</option>${S.cal.users.map(u => h`<option value="${u.id}" ${raw(u.id === now ? 'selected' : '')}>${u.name}</option>`)}</select></label>${busyHint(byId(now), d)}`;
+}
 const statusOf = id => draft().status[id] ?? (S.cal.days[id][S.day].manual || '');
 /* Reiter je Stand. Nicht freigegebene sind grau und nur wählbar, wenn dort trotzdem etwas eingetragen ist. */
-const touched = id => ['status', 'seats', 'mine', 'note'].some(k => id in draft()[k]);
+const touched = id => ['status', 'seats', 'mine', 'note', 'duty'].some(k => id in draft()[k]);
 function dayTabs(d) {
   const l = S.cal.stands; if (l.length < 2) return '';
   const tab = (id, name, off, dead) => {
@@ -587,10 +600,10 @@ const statusOptions = now => Object.entries(NAMES).map(([k, n]) => h`<option val
 /* Reiter „Alle“: ein Status für alle freigegebenen Stände, darunter die Übersicht. */
 function allBox(d, free) {
   const vals = new Set(free.map(s => statusOf(s.id))), now = vals.size === 1 ? [...vals][0] : '-';
-  return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label></section>
+  return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label>${dutyBox(free.map(s => s.id), d)}</section>
   ${S.cal.stands.filter(s => holds(s.id, d)).map(s => {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), ok = released(s.id, d), st = !(s.id in draft().status) ? x.status : statusOf(s.id) || x.auto, note = draft().note[s.id]?.v ?? noteOf(s.id, d)?.note;
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${note && h`<p class="pre"><b>Notiz:</b> ${note}</p>`}${dayEvents(x, evs, ups, true)}</section>`;
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${ok && dutyLine(s.id, d)}${note && h`<p class="pre"><b>Notiz:</b> ${note}</p>`}${dayEvents(x, evs, ups, true)}</section>`;
   })}`;
 }
 function standBox(s, d) {
@@ -598,7 +611,7 @@ function standBox(s, d) {
   if (!released(s.id, d)) return h`<section class="stand"><div><h3>${s.name}</h3><p class="mut">An diesem Wochentag nicht freigegeben.</p></div>${noteOf(s.id, d) && noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
   return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${statusOptions(now)}</select></label>
   ${now === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${draft().seats[s.id] ?? (x.extra || '')}" placeholder="freiwillig"></label>${x.manual === now && x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
-  ${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
+  ${dutyBox([s.id], d, s.id)}${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
 }
 /* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
 function awayBox(d) {
@@ -634,6 +647,9 @@ dlg.addEventListener('change', ({ target: t }) => {
   const set = id => keep('status', id, t.value, S.cal.days[id][S.day].manual || '');
   if (t.dataset.chg === 'away') keep('away', t.dataset.id, t.checked, !!runOn(+t.dataset.id, S.day));
   if (t.dataset.chg === 'status') { set(t.dataset.id); openDay(); }
+  const put = id => keep('duty', id, t.value, String(dutyOf(+id, S.day) || ''));
+  if (t.dataset.chg === 'duty') { put(t.dataset.id); openDay(); }
+  if (t.dataset.chg === 'allDuty' && t.value !== '-') { S.cal.stands.filter(s => released(s.id, S.day)).forEach(s => put(s.id)); openDay(); }
   if (t.dataset.chg === 'allStatus' && t.value !== '-') { S.cal.stands.filter(s => released(s.id, S.day)).forEach(s => set(s.id)); openDay(); }
   if (t.dataset.chg === 'resp') guarded(async () => {
     try { if (await forced(force => api('PUT', `events/${t.dataset.id}/resp`, { resp: +t.value || null, force }))) toast('Gespeichert'); } finally { await (dlg.open ? V.kalender() : done()); } // die Rückfrage ersetzt den Dialog
@@ -716,6 +732,7 @@ async function dropNotes(l) {
 const standLabel = (s, d) => s.name + (released(s.id, d) ? '' : ` (${WDL[wday(d)].toLowerCase()}s nicht freigegeben)`);
 document.addEventListener('change', e => {
   const f = e.target.form, d = f?.dataset.form === 'event' && f.elements.sd && isoDate(f.elements.sd.value);
+  if (d) $('[name=resp] option', f).textContent = nobody(+f.elements.stand.value, d);
   if (d) $$('[name=stand] option', f).forEach(o => { o.textContent = standLabel(S.cal.stands.find(s => s.id === +o.value), d); });
 });
 function eventForm(e) {
@@ -725,14 +742,14 @@ function eventForm(e) {
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${standLabel(s, from.slice(0, 10))}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
   ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
-  ${respIn(e ? e.resp : S.me.id, 'name="resp"')}<label>Notiz (nur intern)<textarea name="note" rows="5" maxlength="2000">${e?.note}</textarea></label><div class="acts"><p class="err" role="alert"></p><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
+  ${respIn(e ? e.resp : dutyNow(st, day) ? null : S.me.id, 'name="resp"', st, from.slice(0, 10))}<label>Notiz (nur intern)<textarea name="note" rows="5" maxlength="2000">${e?.note}</textarea></label><div class="acts"><p class="err" role="alert"></p><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
 A.newEvent = () => { leave(); eventForm(); };
 A.event = d => {
   leave();
   const e = S.cal.events[+d.i];
   if (!e.recurring && !e.all_day) return eventForm(e);
-  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.request && h`<p>${reqLink(e)}</p>`}${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p>${respIn(e.resp, `data-chg="resp" data-id="${+e.id}"`)}<div class="row wrap"><button class="b p" data-do="back">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
+  open(h`<div class="col"><h2>${e.title}</h2><p>${range(e)}</p>${e.request && h`<p>${reqLink(e)}</p>`}${e.note && h`<p class="pre">${e.note}</p>`}<p class="mut">${e.recurring ? 'Das ist eine Serie. Einzelne Termine änderst du in der Kalender-App auf dem Handy.' : 'Ganztägige Termine änderst du in der Kalender-App auf dem Handy.'}</p>${respIn(e.resp, `data-chg="resp" data-id="${+e.id}"`, e.stand_id, e.start.slice(0, 10))}<div class="row wrap"><button class="b p" data-do="back">Schließen</button><button class="b o d2" data-do="delEvent" data-id="${e.id}" data-r="${e.recurring}">${e.recurring ? 'Ganze Serie löschen' : 'Löschen'}</button></div></div>`);
 };
 A.delEvent = async d => { if (!await ask('Termin löschen?', d.r === '1' ? 'Alle Termine dieser Serie werden gelöscht, auch auf den verbundenen Handys.' : 'Er wird auch auf den verbundenen Handys gelöscht.', 'Löschen')) return A.back(); await api('DELETE', 'events/' + d.id); toast('Termin gelöscht'); await done(); };
 F.event = async f => {

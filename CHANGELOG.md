@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.20.0
+- Verantwortliche Person je Stand und Tag, einstellbar im Tagesfenster; sie gilt für alle Termine ohne eigene Angabe und bekommt die Erinnerung
+
 ## 1.19.0
 - Termine haben eine verantwortliche Person, sichtbar im Kalenderfeld und beim Termin; Hinweis, wenn niemand verantwortlich ist oder die Person keine Zeit hat
 - Erinnerung per E-Mail an die verantwortliche Person, 1 bis 7 Tage vorher, einstellbar unter „Mein Konto“ (Standard: 1 Tag). Ohne verantwortliche Person gehen sie 7 Tage vorher an die Empfänger unter „System“

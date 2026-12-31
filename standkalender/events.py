@@ -226,6 +226,12 @@ def released(sid, day):
     return h["open"] and sid not in h.get("off", ())
 
 
+def duties(first, last):
+    """Verantwortliche je Stand und Tag: {(Stand, Datum): Benutzer}. Sie gelten für alle Termine ohne eigene Angabe."""
+    rows = db.all("SELECT * FROM day_resp WHERE date>=? AND date<=?", first.isoformat(), last.isoformat())
+    return {(r["stand_id"], r["date"]): r["user_id"] for r in rows if released(r["stand_id"], dt.date.fromisoformat(r["date"]))}
+
+
 def closures(first, last):
     """Schließzeiten, die [first, last] berühren. stands ist None (alle) oder eine Liste."""
     rows = db.all("SELECT * FROM closures WHERE first<=? AND last>=? ORDER BY first, id", last.isoformat(), first.isoformat())

@@ -58,6 +58,7 @@ def send_mails():
 
 
 REMIND_HOUR = 7  # Erinnerungen gehen morgens raus
+SOON = {0: "Heute", 1: "Morgen"}
 NOBODY_DAYS = [7]  # so früh werden die Empfänger angeschrieben, wenn niemand verantwortlich ist
 
 
@@ -72,7 +73,7 @@ def describe(e, stand, left):
     else:
         at = f"{start:%H:%M} bis {end:%H:%M} Uhr"
     count, note = events.people(e["persons"]), events.split_link(e["note"])[0].strip()
-    soon = {0: "Heute", 1: "Morgen"}.get(left, f"In {left} Tagen")
+    soon = SOON.get(left, f"In {left} Tagen")
     lines = [f"{soon}: {day(start)}, {at}", "Anmeldung eines Gastes" if e["external"] else e["title"], stand, count,
              note and note != count and f"Notiz: {note}"]
     return "\n".join(x for x in lines if x)
@@ -90,8 +91,23 @@ def reminders():
         db.run("DELETE FROM reminded WHERE date<?", today.isoformat())
         stands = {s["id"]: s["name"] for s in db.all("SELECT id, name FROM stands WHERE active=1")}
         users = {u["id"]: u for u in db.all("SELECT id, name, email, remind FROM users")}
+        duty = events.duties(today, today + dt.timedelta(days=7))
+        shown = events.days(list(stands), today, 8) if duty else {}
+        for (sid, day), uid in duty.items():
+            d = dt.date.fromisoformat(day)
+            left, x, (_, opens, closes) = (d - today).days, shown.get(sid, {}).get(day), events.day_hours(d)
+            due = min((n for n in json.loads(users[uid]["remind"]) if n >= left), default=None)
+            row = db.one("SELECT reminded FROM day_resp WHERE stand_id=? AND date=?", sid, day)
+            if not x or x["status"] == "closed" or closes <= now or due is None or 0 < row["reminded"] <= due:
+                continue
+            db.run("UPDATE day_resp SET reminded=? WHERE stand_id=? AND date=?", due, sid, day)
+            note = db.one("SELECT note FROM day_notes WHERE stand_id=? AND date=?", sid, day)
+            found.setdefault(uid, []).append((day, "\n".join(t for t in (
+                f"{SOON.get(left, f'In {left} Tagen')}: {events.WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}, Schießzeit {opens:%H:%M} bis {closes:%H:%M} Uhr",
+                f"{stands[sid]}, verantwortlich für den Stand",
+                x["cap"] and f"Belegung: {x['used']} von {x['cap']} Personen", note and f"Notiz: {note['note']}") if t)))
         for e in events.between(list(stands), begin, begin + dt.timedelta(days=8)):
-            u, day = users.get(e["resp"]), e["start"][:10]
+            u, day = users.get(e["resp"]) or users.get(duty.get((e["stand_id"], e["start"][:10]))), e["start"][:10]
             left = (dt.date.fromisoformat(day) - today).days
             if left < 0 or e["end"] <= now.strftime(events.FMT) or not (u or db.get("notify")):
                 continue
@@ -101,10 +117,10 @@ def reminders():
             if due is None or db.one("SELECT 1 FROM reminded WHERE event_id=? AND user_id=? AND date=? AND days=?", *key):
                 continue
             db.run("INSERT INTO reminded VALUES(?,?,?,?)", *key)
-            found.setdefault(key[1], []).append(describe(e, stands[e["stand_id"]], left))
+            found.setdefault(key[1], []).append((day, describe(e, stands[e["stand_id"]], left)))
         base = os.environ.get("BASE_URL", "").rstrip("/")
         for uid, items in found.items():
-            many, info = len(items) > 1, "\n\n".join(items)
+            many, info = len(items) > 1, "\n\n".join(t for _, t in sorted(items, key=lambda i: i[0]))
             link = f"\n\nKalender öffnen: {base}/intern#kalender" if base else ""
             if uid:
                 u = users[uid]
@@ -125,6 +141,7 @@ def cleanup():
     db.run("DELETE FROM requests WHERE end<? OR (status IN ('rejected','cancelled') AND decided<?)", old, cut("retention_rejected_days"))
     db.run("DELETE FROM day_status WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     db.run("DELETE FROM day_notes WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
+    db.run("DELETE FROM day_resp WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     db.run("DELETE FROM absences WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     for e in db.all("SELECT * FROM events WHERE external=1 AND recurring=0 AND end<?", old):
         text = events.build("Externe Buchung", "", dt.datetime.fromisoformat(e["start"]),

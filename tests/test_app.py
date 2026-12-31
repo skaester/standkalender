@@ -1046,6 +1046,52 @@ def test_reminders(monkeypatch):
     assert "Heute" in run()["admin@example.org"]
 
 
+def test_duty_per_stand(monkeypatch):
+    a = user()
+    b, day = user("zwei@example.org", "user"), monday()
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "A", "active": True, "capacity": 6}, {"name": "B", "active": True}]})
+    put = lambda c, uid, ids=(1,), code=200, on=day: c.api("PUT", "duty", {"date": str(on), "stands": list(ids), "user": uid}, code=code)
+    duty = lambda: {(x["stand_id"], x["user_id"]) for x in a.api("GET", f"calendar?month={day:%Y-%m}")["duty"]}
+    put(C(), 2, code=401)
+    put(a, 9, code=404)
+    put(a, True, code=404)
+    put(a, 1, (1, 2))
+    put(b, 2)
+    assert duty() == {(1, 2), (2, 1)}
+    put(a, None, (2,))
+    assert duty() == {(1, 2)} and "duty" not in C().api("GET", f"public/month?stand=1&month={day:%Y-%m}")
+    # Anfragen und Termine ohne eigene Angabe gehören zur Person des Standes
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    a.api("POST", "requests/1/confirm", {})
+    assert db.one("SELECT by_user, resp FROM events") == {"by_user": 1, "resp": None}
+    a.api("POST", "events", ev(day, title="Eigener", resp=1))
+    a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "Schlüssel"})
+    def run(back):
+        db.run("DELETE FROM outbox")
+        db.put("last_reminder", "")
+        monkeypatch.setattr(events, "now", lambda: dt.datetime.combine(day - dt.timedelta(days=back), dt.time(8)))
+        jobs.reminders()
+        return {m["rcpt"]: m["body"] for m in db.all("SELECT * FROM outbox")}
+    assert run(7) == {}  # nicht verwaist
+    m = run(1)
+    assert set(m) == {"admin@example.org", "zwei@example.org"} and "Eigener" in m["admin@example.org"] and "für den Stand" not in m["admin@example.org"]
+    assert all(x in m["zwei@example.org"] for x in ("verantwortlich für den Stand", "4 von 6", "Schlüssel", "Anmeldung eines Gastes")) and "Muster" not in m["zwei@example.org"]
+    assert run(1) == {}
+    put(a, 1)  # neue Person bekommt ihre eigene Erinnerung
+    assert "für den Stand" in run(1)["admin@example.org"]
+    put(a, 1)
+    a.api("PUT", "day", {"date": str(day), "status": "closed", "stands": [1]})
+    assert run(1) == {}
+    hours = [dict(h) for h in db.get("hours")]
+    hours[day.weekday()]["off"] = [1]
+    db.put("hours", hours)
+    put(a, 1, code=400)
+    assert duty() == set()  # nicht freigegeben, der Eintrag ruht
+    db.run("DELETE FROM users WHERE id=1")
+    assert not db.all("SELECT * FROM day_resp")
+
+
 def test_reminder_series_and_migration(monkeypatch):
     a, day = user(), monday()
     mail_setup()
@@ -1059,6 +1105,7 @@ def test_reminder_series_and_migration(monkeypatch):
             db.run("DELETE FROM outbox")
     # Version 10 kannte nur die Person, die den Termin eingetragen hat
     db.run("DROP TABLE reminded")
+    db.run("DROP TABLE day_resp")
     db.run("ALTER TABLE events DROP COLUMN resp")
     db.run("ALTER TABLE users DROP COLUMN remind")
     db.run("PRAGMA user_version=10")

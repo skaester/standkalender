@@ -782,6 +782,7 @@ def calendar():
         e["request"] = asked.get(e["id"])
     return ok(users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
               hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
+              duty=[{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()],
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", lo, stop.date().isoformat()))
@@ -822,6 +823,23 @@ def set_day():
             if status:
                 db.run("INSERT INTO day_status(stand_id, date, status, persons, by_user) VALUES(?,?,?,?,?)", sid, day, status, count, g.user["id"])
     return ok(notes=free_notes(ids, day) if status in (None, "free") else [])
+
+
+@app.put("/api/duty")
+@need()
+def set_duty():
+    """Verantwortliche Person für einen oder mehrere Stände an einem Tag, None trägt sie aus."""
+    d = body()
+    day, uid = date(d.get("date")), person(d.get("user"))
+    ids = [i for i in stand_ids(d) if events.released(i, day)]
+    if not ids:
+        raise Err(NOT_RELEASED)
+    with db.tx():
+        for sid in ids:
+            db.run("DELETE FROM day_resp WHERE stand_id=? AND date=?", sid, day.isoformat())
+            if uid:
+                db.run("INSERT INTO day_resp(stand_id, date, user_id) VALUES(?,?,?)", sid, day.isoformat(), uid)
+    return ok()
 
 
 def free_notes(ids, day):
@@ -1098,6 +1116,8 @@ def settle(rid, action, force, by, uid=None, again=False):
             link = BASE_URL and f"Anfrage öffnen: {BASE_URL}/intern#anfragen/{rid}"
             eid = events.create(r["stand_id"], r["name"], "\n".join(x for x in (people(r["persons"]), link) if x), start, end, external=1,
                                 signup=r["whole"], persons=r["persons"], by=uid, by_name="" if uid else by)
+            if (r["stand_id"], start.date().isoformat()) in events.duties(start.date(), start.date()):
+                db.run("UPDATE events SET resp=NULL WHERE id=?", eid)  # es gilt die für den Stand eingetragene Person
             db.run("UPDATE requests SET event_uid=(SELECT uid FROM events WHERE id=?) WHERE id=?", eid, rid)
         db.run("UPDATE requests SET status=?, decided=?, decided_by=? WHERE id=?", {"confirm": "confirmed", "reject": "rejected"}[action],
                events.now().strftime(events.FMT), by, rid)
