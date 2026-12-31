@@ -780,7 +780,7 @@ def calendar():
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
-    return ok(users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
+    return ok(own_events=db.get("own_events"), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
               hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
               duty=[{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()],
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
@@ -968,9 +968,15 @@ def no_time(uid, spans):
     return f"{fetch('users', uid)['name']} hat am {', '.join(days[:5])}{more} keine Zeit."
 
 
+def own_events():
+    if not db.get("own_events"):
+        raise Err("Neue Termine sind zurzeit ausgeschaltet. Das ändert ein Administrator unter „System“.", 403)
+
+
 @app.post("/api/events")
 @need()
 def add_event():
+    own_events()
     d = body()
     s = stand(d.get("stand"))
     start, end = span(d)
@@ -1050,6 +1056,7 @@ def del_event(eid):
 @app.post("/api/stands/<int:sid>/ics")
 @need()
 def ics_in(sid):
+    own_events()
     stand(sid)
     done, skipped = events.import_ics(sid, request.get_data(), g.user["id"])
     return ok(done=done, skipped=skipped)
@@ -1243,7 +1250,7 @@ def closure_del(cid):
 @app.get("/api/devices")
 @need()
 def devices():
-    return ok(url=(BASE_URL or request.url_root.rstrip("/")) + "/dav/", stands=stands_public(),
+    return ok(url=(BASE_URL or request.url_root.rstrip("/")) + "/dav/", stands=stands_public(), own_events=db.get("own_events"),
               devices=db.all("SELECT id, name, created, last_used FROM devices WHERE user_id=? ORDER BY id", g.user["id"]))
 
 
@@ -1403,7 +1410,7 @@ def system():
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
-                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking")})
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "own_events")})
 
 
 @app.put("/api/admin/mail")
@@ -1436,6 +1443,13 @@ def save_mail():
 @need("admin")
 def save_guest_booking():
     db.put("guest_booking", body().get("on") is True)
+    return ok()
+
+
+@app.put("/api/admin/own-events")
+@need("admin")
+def save_own_events():
+    db.put("own_events", body().get("on") is True)
     return ok()
 
 

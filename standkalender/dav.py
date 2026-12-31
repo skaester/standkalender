@@ -18,7 +18,7 @@ from . import db, events
 
 class Collection(BaseCollection):
     def __init__(self, path, stand=None):
-        self._path, self.stand = path, stand
+        self._path, self.stand, self.moving = path, stand, False
 
     @property
     def path(self):
@@ -42,6 +42,8 @@ class Collection(BaseCollection):
         if not self.stand:
             raise ValueError("Hier können keine Termine liegen.")
         old = next((i for _, i in self.get_multi([href])), None)
+        if not old and not self.moving and not db.get("own_events"):
+            raise ValueError("Neue Termine sind ausgeschaltet.")
         u = db.one("SELECT id FROM users WHERE email=?", self._path.split("/")[0])
         events.save(self.stand["id"], href, item.serialize(), by=u and u["id"])
         return next(i for _, i in self.get_multi([href])), old
@@ -96,6 +98,7 @@ class Storage(BaseStorage):
         with db.tx():
             row = db.one("SELECT external, signup, persons, by_user, by_name, resp FROM events WHERE stand_id=? AND href=?", item.collection.stand["id"], item.href)
             item.collection.delete(item.href)
+            to_collection.moving = True
             to_collection.upload(to_href, item)
             db.run("UPDATE events SET external=?, signup=?, persons=?, by_user=?, by_name=?, resp=? WHERE stand_id=? AND href=?", row["external"],
                    row["signup"], row["persons"], row["by_user"], row["by_name"], row["resp"], to_collection.stand["id"], to_href)

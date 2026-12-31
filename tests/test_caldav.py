@@ -51,6 +51,24 @@ def test_two_way(client):
     assert pub(day) == "free" and not db.all("SELECT * FROM events")
 
 
+def test_own_events_off(client):
+    a, c, _ = client
+    cal = c.principal().calendars()[0]
+    a.api("POST", "events", ev(monday(), title="Alt"))
+    a.api("PUT", "admin/own-events", {"on": False})
+    new = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:u1\r\nDTSTAMP:20260101T000000Z\r\n"
+           "DTSTART:20270715T100000Z\r\nDTEND:20270715T110000Z\r\nSUMMARY:Neu\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+    with pytest.raises(Exception):
+        cal.save_event(new)
+    e = cal.events()[0]
+    e.data = e.data.replace("Alt", "Vom Handy")
+    e.save()
+    assert [x["title"] for x in db.all("SELECT title FROM events")] == ["Vom Handy"]
+    a.api("PUT", "admin/own-events", {"on": True})
+    cal.save_event(new)
+    assert len(db.all("SELECT * FROM events")) == 2
+
+
 def test_protection(client):
     a, c, url = client
     cal = c.principal().calendars()[0]

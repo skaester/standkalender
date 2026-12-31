@@ -44,6 +44,7 @@ DEFAULTS = {
     "retention_days": 30,
     "retention_rejected_days": 7,
     "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
+    "own_events": True,  # eigene Termine neben Anfragen und Status
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark

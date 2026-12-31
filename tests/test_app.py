@@ -849,6 +849,23 @@ def test_guest_booking_switch():
     assert pub(day) == "partial"
 
 
+def test_own_events_switch():
+    a, b, day = user(), user("zwei@example.org", "user"), monday()
+    a.api("POST", "events", ev(day, title="Alt"))
+    b.api("PUT", "admin/own-events", {"on": False}, code=403)
+    assert b.api("GET", f"calendar?month={day:%Y-%m}")["own_events"] is True
+    a.api("PUT", "admin/own-events", {"on": False})
+    assert b.api("GET", f"calendar?month={day:%Y-%m}")["own_events"] is False and b.api("GET", "devices")["own_events"] is False
+    for u in (a, b):
+        u.api("POST", "events", ev(day), code=403)
+        u.api("POST", "stands/1/ics", {}, code=403)
+    b.api("PUT", "events/1", ev(day, title="Geändert"))  # Vorhandenes bleibt änderbar
+    assert [e["title"] for e in db.all("SELECT title FROM events")] == ["Geändert"]
+    b.api("DELETE", "events/1")
+    a.api("PUT", "admin/own-events", {"on": True})
+    b.api("POST", "events", ev(day))
+
+
 def test_calendar_weeks_switch():
     a = user()
     b = user("zwei@example.org", "user")

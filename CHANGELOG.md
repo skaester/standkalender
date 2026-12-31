@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.22.0
+- Schalter „Individuelle Termine“ unter System: blendet das Anlegen eigener Termine für alle Benutzer aus, auch ICS-Import und verbundene Handys
+
 ## 1.21.0
 - Handy: in der Ansicht „Alle“ eine eigene Zeile je Stand mit Punkt der verantwortlichen Person und Statuslinie
 
