@@ -431,9 +431,12 @@ function openDay() {
   if (key) $(key, dlg)?.focus({ preventScroll: true });
   dlg.scrollTop = at;
 }
-const freshDay = () => { S.draft = null; openDay(); };
+const freshDay = () => { S.draft = null; S.tab = S.stand === 'all' ? null : S.stand; openDay(); };
+A.tab = d => { S.tab = d.id === 'all' ? 'all' : +d.id; openDay(); };
 A.discard = () => { const p = pending(); S.draft = null; dlg.close(); if (p) toast('Änderungen verworfen'); };
 A.apply = async () => {
+  const wrong = Object.keys(draft().seats).find(id => statusOf(id) === 'partial' && !/^\d{0,4}$/.test(draft().seats[id]));
+  if (wrong && S.tab !== +wrong) { S.tab = +wrong; openDay(); }
   const bad = $$('[data-chg=seats]', dlg).find(i => !i.checkValidity()); if (bad) { bad.reportValidity(); return; }
   if (!pending()) { dlg.close(); return; }
   const D = draft(), date = S.day, free = [], noted = Object.keys(D.note); let merged = false;
@@ -471,7 +474,8 @@ function eventsOn(id, d) {
 /* Freigegeben sind Stände, die an dem Wochentag angehakt sind. Andere erscheinen nur, wenn dort etwas eingetragen ist. */
 const released = (id, d) => { const t = S.cal.hours[wday(d)]; return t.open && !(t.off || []).includes(id); };
 const asksOn = (id, d) => S.cal.requests.filter(r => r.stand_id === id && r.start.slice(0, 10) === d);
-const shown = d => picked().filter(s => { const { evs, ups } = eventsOn(s.id, d); return released(s.id, d) || evs.length || ups.length || asksOn(s.id, d).length || noteOf(s.id, d); });
+const holds = (id, d) => { const { evs, ups } = eventsOn(id, d); return released(id, d) || evs.length > 0 || ups.length > 0 || asksOn(id, d).length > 0 || !!noteOf(id, d); };
+const shown = d => picked().filter(s => holds(s.id, d));
 const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? 'Geschlossen, kein buchbarer Wochentag.' : 'Geschlossen, der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
 const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
 const reqLink = e => h`<a href="#anfragen/${e.request}">Anfrage öffnen</a>`;
@@ -504,18 +508,42 @@ function dayInfo() {
   })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`;
 }
 const statusOf = id => draft().status[id] ?? (S.cal.days[id][S.day].manual || '');
+/* Reiter je Stand. Nicht freigegebene sind grau und nur wählbar, wenn dort trotzdem etwas eingetragen ist. */
+const touched = id => ['status', 'seats', 'mine', 'note'].some(k => id in draft()[k]);
+function dayTabs(d) {
+  const l = S.cal.stands; if (l.length < 2) return '';
+  const tab = (id, name, off, dead) => {
+    const [, a, b] = name.match(/^(.*?)\s*([[(].*)?$/), n = id === 'all' ? 0 : asksOn(id, d).length;
+    return h`<button type="button" class="tb ${off && 'gone'}" data-do="tab" data-id="${id}" aria-pressed="${S.tab === id}" ${raw(dead ? 'disabled' : '')} ${off && raw('title="An diesem Wochentag nicht freigegeben"')}><span>${a || name}${id !== 'all' && touched(id) && h`<i title="Noch nicht gespeichert"></i>`}</span>${a && b && h`<small>${b}</small>`}${n > 0 && h`<small>${count(n, 'Anfrage', 'Anfragen')}</small>`}</button>`;
+  };
+  const none = !l.some(s => released(s.id, d));
+  return h`<div class="tbs" role="group" aria-label="Stand">${l.map(s => tab(s.id, s.name, !released(s.id, d), !holds(s.id, d)))}${tab('all', 'Alle', none, none)}</div>`;
+}
 function dayPanel() {
-  const d = S.day, many = picked().filter(s => released(s.id, d)).length > 1;
-  return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>
-  ${S.cal.requests.filter(r => r.start.slice(0, 10) === d && picked().some(s => s.id === r.stand_id)).map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
-  ${many && h`<label>Status für alle Stände<select data-chg="allStatus"><option value="-">Bitte wählen</option><option value="">Automatisch</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}">${n}</option>`)}</select></label>`}
-  ${notShown(d)}${shown(d).map(s => {
-    const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), now = statusOf(s.id);
-    if (!released(s.id, d)) return h`<section class="stand"><div><h3>${s.name}</h3><p class="mut">An diesem Wochentag nicht freigegeben.</p></div>${noteOf(s.id, d) && noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
-    return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(now === k ? 'selected' : '')}>${n}</option>`)}</select></label>
-    ${now === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${draft().seats[s.id] ?? (x.extra || '')}" placeholder="freiwillig"></label>${x.manual === now && x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
-    ${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
-  })}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>${awayBox(d)}`;
+  const d = S.day, l = S.cal.stands, free = l.filter(s => released(s.id, d));
+  if (l.length < 2 || !(S.tab === 'all' ? free.length : l.some(s => s.id === S.tab) && holds(S.tab, d))) S.tab = (free[0] || l.find(s => holds(s.id, d)))?.id;
+  const all = S.tab === 'all', asks = S.cal.requests.filter(r => r.start.slice(0, 10) === d && (all || r.stand_id === S.tab));
+  return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>${dayTabs(d)}
+  ${asks.map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
+  ${!S.tab ? h`<p class="mut">Geschlossen, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
+  <div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>${awayBox(d)}`;
+}
+const statusOptions = now => Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(now === k ? 'selected' : '')}>${n}</option>`);
+/* Reiter „Alle“: ein Status für alle freigegebenen Stände, darunter die Übersicht. */
+function allBox(d, free) {
+  const vals = new Set(free.map(s => statusOf(s.id))), now = vals.size === 1 ? [...vals][0] : '-';
+  return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label></section>
+  ${S.cal.stands.filter(s => holds(s.id, d)).map(s => {
+    const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), ok = released(s.id, d), st = !(s.id in draft().status) ? x.status : statusOf(s.id) || x.auto, note = draft().note[s.id]?.v ?? noteOf(s.id, d)?.note;
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${note && h`<p class="pre"><b>Notiz:</b> ${note}</p>`}${dayEvents(x, evs, ups, true)}</section>`;
+  })}`;
+}
+function standBox(s, d) {
+  const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), now = statusOf(s.id);
+  if (!released(s.id, d)) return h`<section class="stand"><div><h3>${s.name}</h3><p class="mut">An diesem Wochentag nicht freigegeben.</p></div>${noteOf(s.id, d) && noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
+  return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${statusOptions(now)}</select></label>
+  ${now === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${draft().seats[s.id] ?? (x.extra || '')}" placeholder="freiwillig"></label>${x.manual === now && x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
+  ${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
 }
 /* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
 function awayBox(d) {
@@ -539,7 +567,7 @@ F.away = async f => {
 A.unrange = d => { draft().ranges.splice(+d.id, 1); openDay(); };
 A.unaway = d => { const a = draft().away, v = d.all ? 'all' : 'day'; if (a[d.id] === v) delete a[d.id]; else a[d.id] = v; openDay(); };
 /* Notiz je Stand. */
-const noteBox = (id, d) => { const n = noteOf(id, d); return h`<label>Notiz (nur intern)<textarea rows="2" maxlength="10000" data-note="${id}">${draft().note[id]?.v ?? n?.note}</textarea><small class="mut">${noteBy(n)}</small></label>`; };
+const noteBox = (id, d) => { const n = noteOf(id, d); return h`<label>Notiz (nur intern)<textarea rows="5" maxlength="10000" data-note="${id}">${draft().note[id]?.v ?? n?.note}</textarea><small class="mut">${noteBy(n)}</small></label>`; };
 /* Änderungen im Tagesfenster vormerken. Was wieder dem gespeicherten Stand entspricht, fällt heraus. */
 const keep = (part, id, v, saved) => { if (v === saved) delete draft()[part][id]; else draft()[part][id] = v; };
 dlg.addEventListener('input', ({ target: t }) => {
@@ -551,7 +579,7 @@ dlg.addEventListener('change', ({ target: t }) => {
   const set = id => keep('status', id, t.value, S.cal.days[id][S.day].manual || '');
   if (t.dataset.chg === 'away') keep('away', t.dataset.id, t.checked, !!runOn(+t.dataset.id, S.day));
   if (t.dataset.chg === 'status') { set(t.dataset.id); openDay(); }
-  if (t.dataset.chg === 'allStatus' && t.value !== '-') { picked().filter(s => released(s.id, S.day)).forEach(s => set(s.id)); openDay(); }
+  if (t.dataset.chg === 'allStatus' && t.value !== '-') { S.cal.stands.filter(s => released(s.id, S.day)).forEach(s => set(s.id)); openDay(); }
   if (t.dataset.chg === 'owner') guarded(async () => { try { await api('PUT', `events/${t.dataset.id}/owner`, { by: +t.value || null }); toast('Gespeichert'); } finally { await V.kalender(); } }, null, []);
 });
 
@@ -601,7 +629,7 @@ document.addEventListener('change', e => {
   if (d) $$('[name=stand] option', f).forEach(o => { o.textContent = standLabel(S.cal.stands.find(s => s.id === +o.value), d); });
 });
 function eventForm(e) {
-  const day = S.day, x = S.cal.hours[wday(day)], st = e?.stand_id ?? (S.stand === 'all' ? (S.cal.stands.find(s => released(s.id, day)) || S.cal.stands[0]).id : S.stand);
+  const day = S.day, x = S.cal.hours[wday(day)], st = e?.stand_id ?? (S.back && S.tab > 0 ? S.tab : S.stand === 'all' ? (S.cal.stands.find(s => released(s.id, day)) || S.cal.stands[0]).id : S.stand);
   const from = e ? e.start : `${day}T${x.from}`, to = e ? e.end : `${day}T${hm(Math.min(mins(x.from) + 120, mins(x.to)))}`;
   open(h`<form class="col" data-form="event" data-id="${e?.id}"><h2>${e ? 'Termin bearbeiten' : 'Neuer Termin'}</h2>${e?.request && h`<p>${reqLink(e)}</p>`}<label>Titel<input name="title" required maxlength="200" value="${e?.title}"></label>
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${standLabel(s, from.slice(0, 10))}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>

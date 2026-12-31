@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.15.0
+- Tagesfenster: Reiter je Stand und „Alle“, nicht freigegebene Stände sind grau
+- Notizfeld im Tagesfenster doppelt so hoch
+
 ## 1.14.1
 - Tagesfenster: Knöpfe „Speichern“ und „Abbrechen“ wie beim Termin statt der Symbole
 - Tage aus dem Vor- und Folgemonat im Kalender und die öffentliche Fußzeile wieder richtig dargestellt
