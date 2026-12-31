@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.23.1
+- Die Ansicht wird über ein Icon mit Auswahlmenü neben den Pfeilen gewählt, „Heute“ steht ebenfalls darin
+
 ## 1.23.0
 - Interner Kalender mit den Ansichten Monat, 2 Wochen und Woche, dazu ein Knopf „Heute“
 - Startansicht je Benutzer unter „Mein Konto“, getrennt für Computer und Handy; Administratoren legen unter System fest, welche Ansichten es gibt

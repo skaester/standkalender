@@ -9,6 +9,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const root = $('#v'), dlg = $('#dlg');
 
 const PATHS = {
+  view: 'M4 5h16v14H4zM9.3 5v14M14.7 5v14', tick: 'M5 12l5 5 9-10',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', in: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-5 15-5 16 0',
@@ -227,10 +228,14 @@ function viewName() {
   const a = S.from, b = viewDays().at(-1), month = innerWidth < 761 ? 'short' : 'long', y = a.slice(0, 4) !== b.slice(0, 4) && { year: 'numeric' };
   return `${a.slice(0, 7) === b.slice(0, 7) ? `${+a.slice(8)}.` : fmt(a, { day: 'numeric', month, ...y })} bis ${fmt(b, { day: 'numeric', month: a.slice(0, 7) === b.slice(0, 7) ? 'long' : month, year: 'numeric' })}`;
 }
-const modeBar = () => { const l = S.cal.views, home = weekly() ? S.from === monday(S.cal.today) : S.month === S.cal.today.slice(0, 7);
-  return h`<div class="md">${l.length > 1 && h`<div class="tbs" style="--n:${l.length};--i:${l.indexOf(S.mode)}" role="group" aria-label="Ansicht"><i class="knob"></i>${l.map(k => h`<button type="button" class="tb" data-do="mode" data-id="${k}" aria-pressed="${String(k === S.mode)}">${MODES[k]}</button>`)}</div>`}<button class="b o" data-do="today" ${raw(home ? 'disabled' : '')}>Heute</button></div>`; };
+/* Ansicht wählen: Icon neben den Pfeilen, das ein Menü aufklappt. */
+const viewMenu = () => { const l = S.cal.views, home = weekly() ? S.from === monday(S.cal.today) : S.month === S.cal.today.slice(0, 7);
+  return h`<details class="vm"><summary class="ic" aria-label="Ansicht: ${MODES[S.mode]}" title="Ansicht">${icon('view')}</summary><div class="vml">${l.length > 1 && l.map(k => h`<button type="button" data-do="mode" data-id="${k}" aria-pressed="${String(k === S.mode)}">${MODES[k]}${k === S.mode && icon('tick')}</button>`)}<button type="button" class="vmt" data-do="today" ${raw(home ? 'disabled' : '')}>Heute</button></div></details>`; };
+const closeMenu = () => { const m = $('.vm[open]'); if (m) m.open = false; return m; };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.vm')) closeMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu()?.firstElementChild.focus(); });
 A.mode = async d => {
-  const t = $('.md .tbs'); if (t) $$('.tb', t).forEach((b, i) => { const on = b.dataset.id === d.id; b.setAttribute('aria-pressed', on); if (on) t.style.setProperty('--i', i); });
+  closeMenu();
   if (d.id !== S.mode) {
     const at = !S.touched && inView(S.cal.today) ? S.cal.today : S.day, wide = weekly() && d.id !== 'month' && !S.touched;
     S.mode = d.id; S.month = at.slice(0, 7); if (!wide) S.from = monday(at);
@@ -257,13 +262,11 @@ const slider = list => {
 const reveal = t => { const b = t?.matches('.many') && $('[aria-pressed=true]', t); if (b) t.scrollLeft = b.offsetLeft - (t.clientWidth - b.offsetWidth) / 2; };
 /* Seite neu zeichnen, ohne dass der Schieber springt: Er gleitet von dort weiter, wo er gerade steht. */
 function redraw(html) {
-  const bars = ['.ph .tbs', '.md .tbs'], was = bars.map(q => { const o = $(q + ' .knob'), w = o?.offsetWidth; return w ? (o.getBoundingClientRect().left - o.parentNode.getBoundingClientRect().left + o.parentNode.scrollLeft - 4) / w : null; });
+  const o = $('.ph .knob'), w = o?.offsetWidth, was = w && (o.getBoundingClientRect().left - o.parentNode.getBoundingClientRect().left + o.parentNode.scrollLeft - 4) / w;
   root.innerHTML = html;
-  bars.forEach((q, n) => {
-    const t = $(q); if (!t) return;
-    reveal(t);
-    if (was[n] !== null) { const to = t.style.getPropertyValue('--i'); t.style.setProperty('--i', was[n]); void t.offsetWidth; t.style.setProperty('--i', to); }
-  });
+  const t = $('.ph .tbs'); if (!t) return;
+  reveal(t);
+  if (w) { const to = t.style.getPropertyValue('--i'); t.style.setProperty('--i', was); void t.offsetWidth; t.style.setProperty('--i', to); }
 }
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
@@ -490,8 +493,8 @@ function drawCalendar() {
   });
   const load = tot.cap ? h`<span class="occ"><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span class="occ"><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`;
   const kw = S.cfg.weeks && !wk;
-  page(h`<div class="vw">${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}</div>${modeBar()}<div class="ph"><p>${load}</p></div></div><div class="split ${wk && 'wkv'}"><div><div class="wdg mut ${kw && 'kw'}">${kw && weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${kw && 'kw'} ${wk && 'wk7'} ${two && 'wk2'}">${kw ? withWeeks(days, cells) : cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt ${weekly() ? 'die Woche' : 'den Monat'}.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
-    h`<div class="row wrap"><h2>${wk && S.cfg.weeks && `KW ${week(S.from)}, `}${viewName()}</h2>${nav()}${load}</div>`);
+  page(h`<div class="vw">${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<p>${load}</p></div></div><div class="split ${wk && 'wkv'}"><div><div class="wdg mut ${kw && 'kw'}">${kw && weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${kw && 'kw'} ${wk && 'wk7'} ${two && 'wk2'}">${kw ? withWeeks(days, cells) : cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt ${weekly() ? 'die Woche' : 'den Monat'}.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
+    h`<div class="row wrap"><h2>${wk && S.cfg.weeks && `KW ${week(S.from)}, `}${viewName()}</h2><div class="row" style="gap:0">${nav()}${viewMenu()}</div>${load}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
 /* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
@@ -546,8 +549,7 @@ document.addEventListener('pointermove', e => {
   const near = $$('.tb', d.t).map((b, i) => [Math.abs(i - d.i), b]).filter(([, b]) => !b.disabled).sort((x, y) => x[0] - y[0])[0];
   if (!dlg.contains(d.t)) { // Monatsansicht
     d.t.classList.remove('drag');
-    const mode = !!d.t.closest('.md'), to = near && k === 'pointerup' ? near[1].dataset : { id: String(mode ? S.mode : S.stand) };
-    guarded(() => A[mode ? 'mode' : 'stand'](to), null, []); return;
+    guarded(() => A.stand(near && k === 'pointerup' ? near[1].dataset : { id: String(S.stand) }), null, []); return;
   }
   S.tabAt = d.i; if (near && k === 'pointerup') A.tab(near[1].dataset); else openDay();
 }));
