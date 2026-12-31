@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.23.0
+- Interner Kalender mit den Ansichten Monat, 2 Wochen und Woche, dazu ein Knopf „Heute“
+- Startansicht je Benutzer unter „Mein Konto“, getrennt für Computer und Handy; Administratoren legen unter System fest, welche Ansichten es gibt
+
 ## 1.22.1
 - Sind individuelle Termine ausgeschaltet, lassen sich nicht freigegebene Tage ohne Einträge nicht mehr auswählen und öffnen
 

@@ -239,7 +239,8 @@ def login_session(user, login=False):
 
 def me(u):
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
-            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"])}
+            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"]),
+            "view_pc": u["view_pc"], "view_phone": u["view_phone"], "views": db.get("views")}
 
 
 PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d94a3d", "#a3821a", "#64748b", "#b5388a")
@@ -703,6 +704,31 @@ def get_me():
     return ok(me=me(g.user), mail=bool(db.get("smtp")["host"]))
 
 
+VIEWS = ("month", "two", "week")
+
+
+@app.put("/api/me/view")
+@need()
+def set_view():
+    d = body()
+    if d.get("pc") not in VIEWS or d.get("phone") not in VIEWS:
+        raise Err("Unbekannte Ansicht.")
+    db.run("UPDATE users SET view_pc=?, view_phone=? WHERE id=?", d["pc"], d["phone"], g.user["id"])
+    return ok()
+
+
+@app.put("/api/admin/views")
+@need("admin")
+def save_views():
+    views = body().get("views")
+    if not isinstance(views, list) or any(v not in VIEWS for v in views):
+        raise Err("Unbekannte Ansicht.")
+    if not views:
+        raise Err("Bitte mindestens eine Ansicht wählen.")
+    db.put("views", [v for v in VIEWS if v in views])
+    return ok()
+
+
 @app.put("/api/me/remind")
 @need()
 def set_remind():
@@ -772,7 +798,11 @@ def totp_off():
 @need()
 def calendar():
     stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
-    first, count = month_arg()
+    if "from" in request.args:  # 2 Wochen ab Montag, auch für die Wochenansicht
+        first, count = date(request.args["from"]), 14
+        first -= dt.timedelta(days=first.weekday())
+    else:
+        first, count = month_arg()
     begin, stop = (dt.datetime.combine(first + dt.timedelta(days=n), dt.time()) for n in (0, count))
     ids = [s["id"] for s in stands]
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
@@ -780,7 +810,7 @@ def calendar():
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
-    return ok(own_events=db.get("own_events"), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
+    return ok(own_events=db.get("own_events"), views=db.get("views"), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
               hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
               duty=[{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()],
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),

@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -45,6 +45,7 @@ DEFAULTS = {
     "retention_rejected_days": 7,
     "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
     "own_events": True,  # eigene Termine neben Anfragen und Status
+    "views": ["month", "two", "week"],  # Ansichten im internen Kalender
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
@@ -153,6 +154,9 @@ def migrate():
             _conn.execute("CREATE TABLE day_resp(stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE, date TEXT NOT NULL, "
                           "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, reminded INTEGER NOT NULL DEFAULT 0, "
                           "PRIMARY KEY(stand_id, date))")
+        if v < 13:  # Ansicht, mit der der Kalender am Computer und am Handy startet
+            _conn.execute("ALTER TABLE users ADD COLUMN view_pc TEXT NOT NULL DEFAULT 'month'")
+            _conn.execute("ALTER TABLE users ADD COLUMN view_phone TEXT NOT NULL DEFAULT 'month'")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
