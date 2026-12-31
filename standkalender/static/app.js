@@ -373,8 +373,8 @@ function page(content, right = '') {
 
 V.kalender = async () => {
   S.reload = V.kalender;
-  const seq = S.seq, d = await api('GET', 'calendar?month=' + S.month);
-  if (seq !== S.seq || S.view !== 'kalender') return;
+  const seq = S.seq, month = S.month, d = await api('GET', 'calendar?month=' + month);
+  if (seq !== S.seq || month !== S.month || S.view !== 'kalender') return; // inzwischen weitergeblättert
   S.cal = d; S.open = d.open_requests;
   d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
@@ -417,7 +417,7 @@ function drawCalendar() {
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, notes.length > 0 && 'mit Notiz'].filter(Boolean).join(', ');
     return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
-  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
+  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
@@ -619,6 +619,39 @@ document.addEventListener('pointermove', e => { if (press && Math.hypot(e.client
 // Nach einem langen Tipp weder das Kontextmenü zeigen noch den Klick beim Loslassen auswerten.
 document.addEventListener('contextmenu', e => { if (pointer !== 'mouse' && e.target.closest?.('.g')) e.preventDefault(); });
 document.addEventListener('click', e => { if (pressed) { pressed = false; e.preventDefault(); e.stopPropagation(); } }, true);
+/* Waagerecht über den Kalender wischen blättert den Monat. Senkrecht scrollt weiterhin die Seite (touch-action). */
+let swipe = null;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const settle = el => { el.style.transform = el.style.opacity = ''; };
+const glide = (el, from) => { settle(el); if (!calm.matches) el.animate([{ transform: `translateX(${from}px)`, opacity: .3 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' }); };
+document.addEventListener('pointerdown', e => {
+  if (swipe?.on) settle(swipe.el); // zweiter Finger: Zoomen statt Blättern
+  const el = e.isPrimary && e.pointerType !== 'mouse' && !dlg.open && e.target.closest?.('main .cal,main .grid');
+  swipe = el && !el.closest('.prev') ? { el, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0 } : null;
+}, true);
+document.addEventListener('pointermove', e => {
+  if (!swipe || !e.isPrimary) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.hypot(dx, dy) < 12) return;
+    if (pressed || Math.abs(dx) < 1.5 * Math.abs(dy)) { swipe = null; return; }
+    swipe.on = true;
+  }
+  swipe.dx = dx;
+  if (!calm.matches) { swipe.el.style.transform = `translateX(${dx * .6}px)`; swipe.el.style.opacity = Math.max(.3, 1 - Math.abs(dx) / 400); }
+}, true);
+['pointerup', 'pointercancel'].forEach(k => document.addEventListener(k, e => {
+  const s = swipe; if (!e.isPrimary) return;
+  swipe = null; if (!s?.on) return;
+  pressed = true; setTimeout(() => { pressed = false; }, 350); // das Loslassen wählt keinen Tag aus
+  const far = Math.abs(s.dx);
+  if (k === 'pointercancel' || far < 60 && !(far > 30 && e.timeStamp - s.t < 250)) { glide(s.el, s.dx * .6); return; }
+  const n = s.dx < 0 ? 1 : -1; s.el.style.transform = ''; // am Platz auf den neuen Monat warten, damit der nächste Wischer trifft
+  guarded(async () => {
+    try { await A.month({ n }); } finally { settle(s.el); }
+    const el = $('main .cal,main .grid'); if (el && !swipe?.on) glide(el, n * 90);
+  }, null, []);
+}, true));
 async function showDay(day) {
   S.day = day;
   if (day.slice(0, 7) !== S.month) { S.month = day.slice(0, 7); await V.kalender(); } else drawCalendar();

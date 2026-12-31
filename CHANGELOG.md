@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.17.0
+- Handy und Tablet: Wischen über den Kalender wechselt den Monat, öffentlich und intern
+
 ## 1.16.1
 - Tagesfenster: „Termin an diesem Tag“ mittig unter dem Schieber
 
