@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.15.1
+- Notizfeld im Termindialog doppelt so hoch, „Speichern“ und „Abbrechen“ bleiben beim Scrollen sichtbar
+- Datum in schmalen Feldern auf dem Handy nicht mehr abgeschnitten
+
 ## 1.15.0
 - Tagesfenster: Reiter je Stand und „Alle“, nicht freigegebene Stände sind grau
 - Notizfeld im Tagesfenster doppelt so hoch
