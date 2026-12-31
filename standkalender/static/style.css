@@ -137,7 +137,8 @@ summary{cursor:pointer;font-weight:650;color:var(--teal);padding:6px 0}details f
 .tb small{display:block;font-weight:600;font-size:12px;opacity:.85}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-left:6px;vertical-align:1px}
 .tb[aria-pressed=true]{color:var(--on)}.tb.gone{color:var(--mut)}.tb.gone[aria-pressed=true]{color:var(--ink)}.tb:disabled{opacity:.45;pointer-events:none}
 main .cal,main .grid{touch-action:pan-y pinch-zoom}.pub,.main{overflow-x:clip}.d:disabled{pointer-events:none}
-.tbs+div{text-align:center}
+.tbs+div,.ph>div{text-align:center}.ph{display:none}
+@media(max-width:760px){.tabs{display:none}.ph{display:grid;gap:14px}.bar .occ,.bar [data-do=newEvent]{display:none}.bar .row{flex-wrap:nowrap}.bar h2{min-width:0}}
 .tbs.many{grid-template-columns:repeat(var(--n),84px);overflow-x:auto;touch-action:auto}.many .knob{width:84px}
 @media(prefers-reduced-motion:reduce){.knob,.tb{transition:none}}
 @media(max-width:480px){.two{gap:18px 8px}.two:has([data-date]):has([data-time]){grid-template-columns:1.25fr 1fr}.two:has(select [value="4"]){grid-template-columns:1fr 1.25fr}.two .df [data-date],.two .df [data-time]{padding-left:9px;padding-right:33px}}

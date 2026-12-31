@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.18.0
+- Handy: Standauswahl als Schieber unter dem Monat, öffentlich und intern; „+ Termin“ mittig darunter
+- Handy: Symbol für Hell und Dunkel rechts auf Höhe des Monats
+
 ## 1.17.0
 - Handy und Tablet: Wischen über den Kalender wechselt den Monat, öffentlich und intern
 

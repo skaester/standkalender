@@ -213,7 +213,28 @@ const themes = () => h`<div class="seg th" role="group" aria-label="Design">${[[
 const nav = () => h`<div class="row" style="gap:0"><button class="ic" data-do="month" data-n="-1" aria-label="Vorheriger Monat">${icon('l')}</button><button class="ic" data-do="month" data-n="1" aria-label="Nächster Monat">${icon('r')}</button></div>`;
 /* Solange niemand geblättert hat, wählt der Server den ersten Monat mit buchbaren Tagen. */
 A.month = async d => { S.browsed = true; S.month = shift(S.month, +d.n); await S.reload(); };
-A.stand = async d => { S.stand = d.id === 'all' ? 'all' : +d.id; await S.reload(); };
+A.stand = async d => {
+  S.stand = d.id === 'all' ? 'all' : +d.id;
+  const t = $('.ph .tbs'); if (t) $$('.tb', t).forEach((b, i) => { const on = b.dataset.id === d.id; b.setAttribute('aria-pressed', on); if (on) t.style.setProperty('--i', i); });
+  await S.reload();
+};
+/* „Stand A [Trap]“ wird zweizeilig: Name und klein darunter der Zusatz. */
+const twoLines = (name, more = '') => { const [, a, b] = name.match(/^(.*?)\s*([[(].*)?$/); return h`<span>${a || name}${more}</span>${a && b && h`<small>${b}</small>`}`; };
+/* Auf dem Handy ist die Standauswahl ein Schieber wie im Tagesfenster. */
+const slider = list => {
+  if (list.length < 2) return '';
+  const l = [...list, { id: 'all', name: 'Alle' }], at = l.findIndex(s => s.id === S.stand);
+  return h`<div class="tbs ${list.length > 4 && 'many'}" style="--n:${l.length};--i:${Math.max(at, 0)}" role="group" aria-label="Stand"><i class="knob"></i>${l.map(s => h`<button type="button" class="tb" data-do="stand" data-id="${s.id}" aria-pressed="${String(s.id === S.stand)}">${twoLines(s.name)}</button>`)}</div>`;
+};
+const reveal = t => { const b = t?.matches('.many') && $('[aria-pressed=true]', t); if (b) t.scrollLeft = b.offsetLeft - (t.clientWidth - b.offsetWidth) / 2; };
+/* Seite neu zeichnen, ohne dass der Schieber springt: Er gleitet von dort weiter, wo er gerade steht. */
+function redraw(html) {
+  const o = $('.ph .knob'), w = o?.offsetWidth, was = w && (o.getBoundingClientRect().left - o.parentNode.getBoundingClientRect().left + o.parentNode.scrollLeft - 4) / w;
+  root.innerHTML = html;
+  const t = $('.ph .tbs'); if (!t) return;
+  reveal(t);
+  if (w) { const to = t.style.getPropertyValue('--i'); t.style.setProperty('--i', was); void t.offsetWidth; t.style.setProperty('--i', to); }
+}
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
 /* Einstellbare Farben. Die Schrift darauf wird nach Kontrast gewählt. */
@@ -268,7 +289,7 @@ function drawPublic() {
     const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel'].filter(Boolean).join(' ');
     return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}${S.vac.has(s) ? ', Urlaub' : ''}${S.mixed.has(s) ? ', ' + mixName(c.stands) : ''}">${st === 'closed' ? '' : '<i></i>'}${vac(s, i)}${S.mixed.has(s) ? '<u class="mix"></u>' : ''}<span>${+s.slice(8)}</span></button>`);
   });
-  root.innerHTML = h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div><div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`;
+  redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal">${WD.map(w => h`<div class="wd">${w}</div>`)}${cells}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && (e.tagName !== 'SELECT' || [...e.options].some(o => o.value === v))) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
@@ -366,8 +387,8 @@ addEventListener('hashchange', () => { if (S.me && !S.me.must_change) guarded(ro
 const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
 function page(content, right = '') {
   const n = S.open;
-  root.innerHTML = h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
-  <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${logoutBtn}</div>${content}</main></div>`;
+  redraw(h`<div class="app"><div class="side"><h1 class="name">${logo('dark')}<span>${S.cfg.org}</span></h1><nav>${Object.entries(VIEWS).filter(([, x]) => !x[2] || S.me.role === 'admin').map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
+  <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}${S.view === 'kalender' && h`<button class="b p" data-do="newEvent">${icon('plus')}Termin</button>`}</div></div>${logoutBtn}</div>${content}</main></div>`);
   const on = $('.side a.on'); if (on) $('.side nav').scrollLeft = on.offsetLeft - 60;
 }
 
@@ -417,8 +438,9 @@ function drawCalendar() {
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, notes.length > 0 && 'mit Notiz'].filter(Boolean).join(', ');
     return h`<button class="${cls}" data-do="day" data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span><span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
-  page(h`${tabs(S.cal.stands, true)}<div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
-    h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${tot.cap ? h`<span><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`}</div>`);
+  const load = tot.cap ? h`<span class="occ"><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span class="occ"><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`;
+  page(h`${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<div><button class="b o" data-do="newEvent">${icon('plus')}Termin</button></div><p>${load}</p></div><div class="split"><div><div class="wdg mut">${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid">${cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
+    h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${load}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
 /* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
@@ -430,7 +452,7 @@ function openDay() {
   open(h`<div class="col dayw">${dayPanel()}<div class="acts"><button class="b p" data-do="apply">Speichern</button><button class="b o" data-do="discard">Abbrechen</button></div></div>`);
   if (key) $(key, dlg)?.focus({ preventScroll: true });
   const t = $('.tbs', dlg); // Schieber von der alten Stelle aus gleiten lassen
-  if (t) { const to = t.style.getPropertyValue('--i'); if (S.tabAt != null) { t.style.setProperty('--i', S.tabAt); void t.offsetWidth; t.style.setProperty('--i', to); } S.tabAt = to; }
+  if (t) { const to = t.style.getPropertyValue('--i'); if (S.tabAt != null) { t.style.setProperty('--i', S.tabAt); void t.offsetWidth; t.style.setProperty('--i', to); } S.tabAt = to; reveal(t); }
   dlg.scrollTop = at;
 }
 const freshDay = () => { S.draft = null; S.tabAt = null; S.tab = S.stand === 'all' ? null : S.stand; openDay(); };
@@ -460,16 +482,20 @@ A.apply = async () => {
 };
 /* Schieber mit Finger oder Maus ziehen. Er rastet beim nächsten wählbaren Stand ein. */
 let drag = null;
-dlg.addEventListener('pointerdown', e => { const t = e.target.closest?.('.tbs:not(.many)'); drag = t && e.isPrimary && e.button === 0 ? { t, x: e.clientX } : null; });
-dlg.addEventListener('pointermove', e => {
+document.addEventListener('pointerdown', e => { const t = e.target.closest?.('.tbs:not(.many)'); drag = t && e.isPrimary && e.button === 0 ? { t, x: e.clientX } : null; });
+document.addEventListener('pointermove', e => {
   if (!drag || !drag.on && Math.abs(e.clientX - drag.x) < 7) return;
   const { t } = drag, b = t.getBoundingClientRect(), n = $$('.tb', t).length;
   if (!drag.on) { drag.on = true; t.setPointerCapture(e.pointerId); t.classList.add('drag'); }
   drag.i = Math.max(0, Math.min(n - 1, (e.clientX - b.left) / b.width * n - .5)); t.style.setProperty('--i', drag.i);
 });
-['pointerup', 'pointercancel'].forEach(k => dlg.addEventListener(k, () => {
+['pointerup', 'pointercancel'].forEach(k => document.addEventListener(k, () => {
   const d = drag; drag = null; if (!d?.on) return;
   const near = $$('.tb', d.t).map((b, i) => [Math.abs(i - d.i), b]).filter(([, b]) => !b.disabled).sort((x, y) => x[0] - y[0])[0];
+  if (!dlg.contains(d.t)) { // Monatsansicht
+    d.t.classList.remove('drag');
+    guarded(() => A.stand(near && k === 'pointerup' ? near[1].dataset : { id: String(S.stand) }), null, []); return;
+  }
   S.tabAt = d.i; if (near && k === 'pointerup') A.tab(near[1].dataset); else openDay();
 }));
 /* Tipp neben das Fenster: im Kalender und bei Rückfragen schließen, ohne zu speichern. Der Druck muss schon außerhalb
@@ -529,8 +555,8 @@ const touched = id => ['status', 'seats', 'mine', 'note'].some(k => id in draft(
 function dayTabs(d) {
   const l = S.cal.stands; if (l.length < 2) return '';
   const tab = (id, name, off, dead) => {
-    const [, a, b] = name.match(/^(.*?)\s*([[(].*)?$/), n = id === 'all' ? 0 : asksOn(id, d).length;
-    return h`<button type="button" class="tb ${off && 'gone'}" data-do="tab" data-id="${id}" aria-pressed="${S.tab === id}" ${raw(dead ? 'disabled' : '')} ${off && raw('title="An diesem Wochentag nicht freigegeben"')}><span>${a || name}${id !== 'all' && touched(id) && h`<i class="dot" title="Noch nicht gespeichert"></i>`}</span>${a && b && h`<small>${b}</small>`}${n > 0 && h`<small>${count(n, 'Anfrage', 'Anfragen')}</small>`}</button>`;
+    const n = id === 'all' ? 0 : asksOn(id, d).length;
+    return h`<button type="button" class="tb ${off && 'gone'}" data-do="tab" data-id="${id}" aria-pressed="${S.tab === id}" ${raw(dead ? 'disabled' : '')} ${off && raw('title="An diesem Wochentag nicht freigegeben"')}>${twoLines(name, id !== 'all' && touched(id) && h`<i class="dot" title="Noch nicht gespeichert"></i>`)}${n > 0 && h`<small>${count(n, 'Anfrage', 'Anfragen')}</small>`}</button>`;
   };
   const none = !l.some(s => released(s.id, d));
   const at = S.tab === 'all' ? l.length : l.findIndex(s => s.id === S.tab), grey = at >= 0 && at < l.length && !released(l[at].id, d);
