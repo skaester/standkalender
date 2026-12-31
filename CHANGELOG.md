@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.16.0
+- Tagesfenster: Standauswahl als Schieber zum Antippen und Ziehen, „Termin an diesem Tag“ direkt darunter
+
 ## 1.15.1
 - Notizfeld im Termindialog doppelt so hoch, „Speichern“ und „Abbrechen“ bleiben beim Scrollen sichtbar
 - Datum in schmalen Feldern auf dem Handy nicht mehr abgeschnitten

@@ -429,9 +429,11 @@ function openDay() {
   const at = dlg.scrollTop, on = dlg.contains(document.activeElement) && document.activeElement.dataset, key = on && (on.chg ? `[data-chg="${on.chg}"]` : on.do ? `[data-do="${on.do}"]` : '') + (on.id ? `[data-id="${on.id}"]` : '') + (on.all ? '[data-all]' : '');
   open(h`<div class="col dayw">${dayPanel()}<div class="acts"><button class="b p" data-do="apply">Speichern</button><button class="b o" data-do="discard">Abbrechen</button></div></div>`);
   if (key) $(key, dlg)?.focus({ preventScroll: true });
+  const t = $('.tbs', dlg); // Schieber von der alten Stelle aus gleiten lassen
+  if (t) { const to = t.style.getPropertyValue('--i'); if (S.tabAt != null) { t.style.setProperty('--i', S.tabAt); void t.offsetWidth; t.style.setProperty('--i', to); } S.tabAt = to; }
   dlg.scrollTop = at;
 }
-const freshDay = () => { S.draft = null; S.tab = S.stand === 'all' ? null : S.stand; openDay(); };
+const freshDay = () => { S.draft = null; S.tabAt = null; S.tab = S.stand === 'all' ? null : S.stand; openDay(); };
 A.tab = d => { S.tab = d.id === 'all' ? 'all' : +d.id; openDay(); };
 A.discard = () => { const p = pending(); S.draft = null; dlg.close(); if (p) toast('Änderungen verworfen'); };
 A.apply = async () => {
@@ -456,6 +458,20 @@ A.apply = async () => {
   const l = free.filter(n => !noted.includes(String(n.stand_id))); // gerade erst geschriebene Notizen bleiben
   if (l.length) { await dropNotes(l); await V.kalender(); }
 };
+/* Schieber mit Finger oder Maus ziehen. Er rastet beim nächsten wählbaren Stand ein. */
+let drag = null;
+dlg.addEventListener('pointerdown', e => { const t = e.target.closest?.('.tbs:not(.many)'); drag = t && e.isPrimary && e.button === 0 ? { t, x: e.clientX } : null; });
+dlg.addEventListener('pointermove', e => {
+  if (!drag || !drag.on && Math.abs(e.clientX - drag.x) < 7) return;
+  const { t } = drag, b = t.getBoundingClientRect(), n = $$('.tb', t).length;
+  if (!drag.on) { drag.on = true; t.setPointerCapture(e.pointerId); t.classList.add('drag'); }
+  drag.i = Math.max(0, Math.min(n - 1, (e.clientX - b.left) / b.width * n - .5)); t.style.setProperty('--i', drag.i);
+});
+['pointerup', 'pointercancel'].forEach(k => dlg.addEventListener(k, () => {
+  const d = drag; drag = null; if (!d?.on) return;
+  const near = $$('.tb', d.t).map((b, i) => [Math.abs(i - d.i), b]).filter(([, b]) => !b.disabled).sort((x, y) => x[0] - y[0])[0];
+  S.tabAt = d.i; if (near && k === 'pointerup') A.tab(near[1].dataset); else openDay();
+}));
 /* Tipp neben das Fenster: im Kalender und bei Rückfragen schließen, ohne zu speichern. Der Druck muss schon außerhalb
    beginnen, sonst schlösse auch das Markieren von Text. Andere Fenster bleiben offen, sie zeigen z. B. Startpasswörter. */
 let outside = false;
@@ -514,19 +530,21 @@ function dayTabs(d) {
   const l = S.cal.stands; if (l.length < 2) return '';
   const tab = (id, name, off, dead) => {
     const [, a, b] = name.match(/^(.*?)\s*([[(].*)?$/), n = id === 'all' ? 0 : asksOn(id, d).length;
-    return h`<button type="button" class="tb ${off && 'gone'}" data-do="tab" data-id="${id}" aria-pressed="${S.tab === id}" ${raw(dead ? 'disabled' : '')} ${off && raw('title="An diesem Wochentag nicht freigegeben"')}><span>${a || name}${id !== 'all' && touched(id) && h`<i title="Noch nicht gespeichert"></i>`}</span>${a && b && h`<small>${b}</small>`}${n > 0 && h`<small>${count(n, 'Anfrage', 'Anfragen')}</small>`}</button>`;
+    return h`<button type="button" class="tb ${off && 'gone'}" data-do="tab" data-id="${id}" aria-pressed="${S.tab === id}" ${raw(dead ? 'disabled' : '')} ${off && raw('title="An diesem Wochentag nicht freigegeben"')}><span>${a || name}${id !== 'all' && touched(id) && h`<i class="dot" title="Noch nicht gespeichert"></i>`}</span>${a && b && h`<small>${b}</small>`}${n > 0 && h`<small>${count(n, 'Anfrage', 'Anfragen')}</small>`}</button>`;
   };
   const none = !l.some(s => released(s.id, d));
-  return h`<div class="tbs" role="group" aria-label="Stand">${l.map(s => tab(s.id, s.name, !released(s.id, d), !holds(s.id, d)))}${tab('all', 'Alle', none, none)}</div>`;
+  const at = S.tab === 'all' ? l.length : l.findIndex(s => s.id === S.tab), grey = at >= 0 && at < l.length && !released(l[at].id, d);
+  return h`<div class="tbs ${l.length > 4 && 'many'} ${grey && 'grey'}" style="--n:${l.length + 1};--i:${Math.max(at, 0)}" role="group" aria-label="Stand">${at >= 0 && h`<i class="knob"></i>`}${l.map(s => tab(s.id, s.name, !released(s.id, d), !holds(s.id, d)))}${tab('all', 'Alle', none, none)}</div>`;
 }
 function dayPanel() {
   const d = S.day, l = S.cal.stands, free = l.filter(s => released(s.id, d));
   if (l.length < 2 || !(S.tab === 'all' ? free.length : l.some(s => s.id === S.tab) && holds(S.tab, d))) S.tab = (free[0] || l.find(s => holds(s.id, d)))?.id;
   const all = S.tab === 'all', asks = S.cal.requests.filter(r => r.start.slice(0, 10) === d && (all || r.stand_id === S.tab));
   return h`<div><h2>${long(d)}</h2><p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>${dayTabs(d)}
+  <div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>
   ${asks.map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${!S.tab ? h`<p class="mut">Geschlossen, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
-  <div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>${awayBox(d)}`;
+  ${awayBox(d)}`;
 }
 const statusOptions = now => Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(now === k ? 'selected' : '')}>${n}</option>`);
 /* Reiter „Alle“: ein Status für alle freigegebenen Stände, darunter die Übersicht. */
