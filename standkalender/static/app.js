@@ -9,7 +9,6 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const root = $('#v'), dlg = $('#dlg');
 
 const PATHS = {
-  view: 'M4 5h16v14H4zM9.3 5v14M14.7 5v14', tick: 'M5 12l5 5 9-10',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', in: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-5 15-5 16 0',
@@ -216,36 +215,9 @@ A.theme = d => setTheme(d.t);
 A.cycle = () => { const o = ['light', 'dark', 'system'], t = o[(o.indexOf(theme()) + 1) % 3]; setTheme(t); toast({ light: 'Helles Design', dark: 'Dunkles Design', system: 'Design wie im System' }[t]); };
 const themes = () => h`<div class="seg th" role="group" aria-label="Design">${[['light', 'Hell'], ['dark', 'Dunkel'], ['system', 'System']].map(([k, n]) => h`<button data-do="theme" data-t="${k}" aria-pressed="${String(theme() === k)}">${icon(k)}${n}</button>`)}</div><button class="ic mb" data-do="cycle" aria-label="Design wechseln">${icon(theme())}</button>`;
 
-/* Ansichten im internen Kalender. S.month gilt für den Monat, S.from (ein Montag) für 2 Wochen und Woche. */
-const MODES = { month: 'Monat', two: '2 Wochen', week: 'Woche' };
-const monday = d => add(d, -wday(d));
-const weekly = () => S.view === 'kalender' && S.mode !== 'month';
-const viewDays = () => weekly() ? Array.from({ length: S.mode === 'two' ? 14 : 7 }, (_, i) => add(S.from, i)) : grid(S.month);
-const inView = d => weekly() ? d >= S.from && d < add(S.from, S.mode === 'two' ? 14 : 7) : d.slice(0, 7) === S.month;
-const goTo = d => { S.day = d; if (!inView(d)) { S.month = d.slice(0, 7); S.from = monday(d); } };
-function viewName() {
-  if (!weekly()) return monthName(S.month);
-  const a = S.from, b = viewDays().at(-1), month = innerWidth < 761 ? 'short' : 'long', y = a.slice(0, 4) !== b.slice(0, 4) && { year: 'numeric' };
-  return `${a.slice(0, 7) === b.slice(0, 7) ? `${+a.slice(8)}.` : fmt(a, { day: 'numeric', month, ...y })} bis ${fmt(b, { day: 'numeric', month: a.slice(0, 7) === b.slice(0, 7) ? 'long' : month, year: 'numeric' })}`;
-}
-/* Ansicht wählen: Icon neben den Pfeilen, das ein Menü aufklappt. */
-const viewMenu = () => { const l = S.cal.views, home = weekly() ? S.from === monday(S.cal.today) : S.month === S.cal.today.slice(0, 7);
-  return h`<details class="vm"><summary class="ic" aria-label="Ansicht: ${MODES[S.mode]}" title="Ansicht">${icon('view')}</summary><div class="vml">${l.length > 1 && l.map(k => h`<button type="button" data-do="mode" data-id="${k}" aria-pressed="${String(k === S.mode)}">${MODES[k]}${k === S.mode && icon('tick')}</button>`)}<button type="button" class="vmt" data-do="today" ${raw(home ? 'disabled' : '')}>Heute</button></div></details>`; };
-const closeMenu = () => { const m = $('.vm[open]'); if (m) m.open = false; return m; };
-document.addEventListener('pointerdown', e => { if (!e.target.closest('.vm')) closeMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu()?.firstElementChild.focus(); });
-A.mode = async d => {
-  closeMenu();
-  if (d.id !== S.mode) {
-    const at = !S.touched && inView(S.cal.today) ? S.cal.today : S.day, wide = weekly() && d.id !== 'month' && !S.touched;
-    S.mode = d.id; S.month = at.slice(0, 7); if (!wide) S.from = monday(at);
-  }
-  await V.kalender();
-};
-A.today = async () => { S.touched = false; S.day = S.cal.today; S.month = S.day.slice(0, 7); S.from = monday(S.day); await V.kalender(); };
-const nav = () => h`<div class="row" style="gap:0"><button class="ic" data-do="month" data-n="-1" aria-label="${weekly() ? 'Eine Woche zurück' : 'Vorheriger Monat'}">${icon('l')}</button><button class="ic" data-do="month" data-n="1" aria-label="${weekly() ? 'Eine Woche weiter' : 'Nächster Monat'}">${icon('r')}</button></div>`;
+const nav = () => h`<div class="row" style="gap:0"><button class="ic" data-do="month" data-n="-1" aria-label="Vorheriger Monat">${icon('l')}</button><button class="ic" data-do="month" data-n="1" aria-label="Nächster Monat">${icon('r')}</button></div>`;
 /* Solange niemand geblättert hat, wählt der Server den ersten Monat mit buchbaren Tagen. */
-A.month = async d => { S.browsed = true; S.touched = false; if (weekly()) S.from = add(S.from, 7 * +d.n); else S.month = shift(S.month, +d.n); await S.reload(); };
+A.month = async d => { S.browsed = true; S.month = shift(S.month, +d.n); await S.reload(); };
 A.stand = async d => {
   S.stand = d.id === 'all' ? 'all' : +d.id;
   const t = $('.ph .tbs'); if (t) $$('.tb', t).forEach((b, i) => { const on = b.dataset.id === d.id; b.setAttribute('aria-pressed', on); if (on) t.style.setProperty('--i', i); });
@@ -409,7 +381,7 @@ F.password = async f => { const first = S.me.must_change; S.me = (await api('POS
 /* ---------- Interner Bereich ---------- */
 const VIEWS = { kalender: ['Kalender', 'cal'], anfragen: ['Anfragen', 'in'], urlaub: ['Urlaub', 'off'], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync'], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
 const V = {};
-function enter(me) { S.me = me; S.stand = S.mode = null; S.touched = false; S.from = monday(S.cfg.today); if (me.must_change) mustChange(); else guarded(route, null, []); }
+function enter(me) { S.me = me; S.stand = null; if (me.must_change) mustChange(); else guarded(route, null, []); }
 async function route() {
   if (!S.me) return;
   let [v, id] = location.hash.slice(1).split('/'); if (!VIEWS[v] || (VIEWS[v][2] && S.me.role !== 'admin')) v = 'kalender';
@@ -427,16 +399,13 @@ function page(content, right = '') {
 
 V.kalender = async () => {
   S.reload = V.kalender;
-  if (!S.me.views.includes(S.mode)) { const want = innerWidth < 761 ? S.me.view_phone : S.me.view_pc; S.mode = S.me.views.includes(want) ? want : S.me.views[0]; }
-  const at = () => weekly() ? 'from=' + S.from : 'month=' + S.month, seq = S.seq, mode = S.mode, key = at(), d = await api('GET', 'calendar?' + key);
-  if (seq !== S.seq || key !== at() || mode !== S.mode || S.view !== 'kalender') return; // inzwischen weitergeblättert
-  S.me.views = d.views; if (!d.views.includes(S.mode)) { S.from = monday(S.day || d.today); return V.kalender(); }
+  const seq = S.seq, month = S.month, d = await api('GET', 'calendar?month=' + month);
+  if (seq !== S.seq || month !== S.month || S.view !== 'kalender') return; // inzwischen weitergeblättert
   S.cal = d; S.open = d.open_requests;
   d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
-  const all = viewDays().filter(inView);
-  if (!inView(S.day)) S.day = inView(d.today) ? d.today : all[0];
-  if (idle(S.day)) { const l = all.filter(s => !idle(s)); S.day = l.find(s => s > S.day) || l.at(-1) || S.day; }
+  if (S.day.slice(0, 7) !== S.month) S.day = d.today.slice(0, 7) === S.month ? d.today : S.month + '-01';
+  if (idle(S.day)) { const l = grid(S.month).filter(s => s.slice(0, 7) === S.month && !idle(s)); S.day = l.find(s => s > S.day) || l.at(-1) || S.day; }
   drawCalendar();
 };
 const picked = () => S.cal.stands.filter(s => S.stand === 'all' || s.id === S.stand);
@@ -483,18 +452,17 @@ const noteOf = (id, d) => S.cal.notes.find(n => n.stand_id === id && n.date === 
 const noteBy = n => n ? `Zuletzt geändert von ${n.by_name} am ${stamp(n.changed)}` : '';
 const span = r => `${de(r.first)} bis ${de(r.last)}`;
 function drawCalendar() {
-  const days = viewDays(), wk = S.mode === 'week', two = S.mode === 'two', tot = days.filter(inView).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
+  const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
-    const x = sum(s), cls = ['g', !inView(s) && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle'].filter(Boolean).join(' ');
+    const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle'].filter(Boolean).join(' ');
     const notes = picked().map(p => [p, noteOf(p.id, s)]).filter(n => n[1]), hint = notes.map(([p, n]) => picked().length > 1 ? `${p.name}: ${n.note}` : n.note).join('\n');
     const off = awayOn(s), duty = respOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, duty.who.length > 0 && `verantwortlich: ${duty.who.map(first).join(', ')}`, duty.none && 'ein Termin ohne verantwortliche Person', notes.length > 0 && 'mit Notiz'].filter(Boolean).join(', ');
-    return h`<button class="${cls}" ${raw(idle(s) ? 'aria-disabled="true" tabindex="-1"' : 'data-do="day"')} data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${wk && h`<span class="wdn">${WD[wday(s)]} </span>`}${+s.slice(8)}${weekly() && (s === days[0] || s.endsWith('-01')) && h`<small>. ${fmt(s, { month: 'short' })}</small>`}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${wk ? weekCell(s, x) : h`${lines(s)}<span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${duty.who.slice(0, 3).map(u => h`<span class="pp rp" title="Verantwortlich: ${u.name}" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${duty.who.length > 3 && h`<span class="pp plain">+${duty.who.length - 3}</span>`}${duty.none && h`<span class="pp bad nob" title="Niemand verantwortlich">${icon('user')}Niemand</span>`}${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${two && h`<span class="evl">${brief(s)}</span>`}${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}`}</button>`;
+    return h`<button class="${cls}" ${raw(idle(s) ? 'aria-disabled="true" tabindex="-1"' : 'data-do="day"')} data-d="${s}" aria-label="${long(s)}, ${say}" title="${x.vac || ''}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b>${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${lines(s)}<span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${duty.who.slice(0, 3).map(u => h`<span class="pp rp" title="Verantwortlich: ${u.name}" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${duty.who.length > 3 && h`<span class="pp plain">+${duty.who.length - 3}</span>`}${duty.none && h`<span class="pp bad nob" title="Niemand verantwortlich">${icon('user')}Niemand</span>`}${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   const load = tot.cap ? h`<span class="occ"><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span class="occ"><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`;
-  const kw = S.cfg.weeks && !wk;
-  page(h`<div class="vw">${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<p>${load}</p></div></div><div class="split ${wk && 'wkv'}"><div><div class="wdg mut ${kw && 'kw'}">${kw && weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${kw && 'kw'} ${wk && 'wk7'} ${two && 'wk2'}">${kw ? withWeeks(days, cells) : cells}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt ${weekly() ? 'die Woche' : 'den Monat'}.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
-    h`<div class="row wrap"><h2>${wk && S.cfg.weeks && `KW ${week(S.from)}, `}${viewName()}</h2><div class="row" style="gap:0">${nav()}${viewMenu()}</div>${load}</div>`);
+  page(h`${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<p>${load}</p></div><div class="split"><div><div class="wdg mut ${S.cfg.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${S.cfg.weeks && 'kw'}">${withWeeks(days, cells)}</div><p class="mut hold">Zum Bearbeiten lange auf den Tag tippen. Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
+    h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${load}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
 }
 /* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
@@ -606,23 +574,6 @@ function dayInfo() {
     return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
     ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`;
-}
-/* Termine eines Tages in Kurzform, nach Beginn sortiert. */
-const begin = (e, d) => e.all_day || e.start < d ? 'Ganztägig' : e.start.slice(11);
-const inOrder = l => [...l].sort((a, b) => a.start < b.start ? -1 : 1);
-function brief(d) {
-  const l = inOrder(picked().flatMap(s => { const { evs, ups } = eventsOn(s.id, d); return [...evs, ...ups]; }));
-  return h`${l.slice(0, 3).map(e => h`<span>${begin(e, d)} ${e.title}</span>`)}${l.length > 3 && h`<span>+${l.length - 3} weitere</span>`}`;
-}
-/* Wochenansicht: alles zum Tag ausgeschrieben, je Stand ein Block. */
-function weekCell(d, x) {
-  const l = shown(d), next = add(d, 1);
-  return h`${x.vac && h`<span class="wv">${x.vac}</span>`}${!l.length ? h`<span class="mut wc">Geschlossen</span>` : l.map(s => {
-    const c = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), u = byId(dutyOf(s.id, d)), n = noteOf(s.id, d), asks = asksOn(s.id, d);
-    return h`<span class="ws"><span class="wn"><span>${s.name}</span><span class="badge st ${c.status}">${SHORT[c.status]}</span></span>${c.cap > 0 && c.status !== 'closed' && h`<span class="mut">${c.used} von ${c.cap} Personen</span>`}${u && tag(u)}
-    ${[...inOrder(evs), ...inOrder(ups)].map(e => { const r = respOf(e); return h`<span class="we" style="--u:${r ? r.color : 'var(--teal)'}"><span>${begin(e, d)}${!e.all_day && e.start >= d && ` bis ${e.end >= next ? '24:00' : e.end.slice(11)}`}</span><strong>${e.title}</strong>${(e.persons > 0 || !!e.signup) && h`<span class="mut">${[e.signup && 'Anmeldung', e.persons > 0 && people(e.persons)].filter(Boolean).join(' · ')}</span>`}${r ? r !== u && tag(r) : orphan(e) && h`<span class="err">Niemand verantwortlich</span>`}</span>`; })}
-    ${asks.length > 0 && h`<span class="wa">${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</span>`}${n && h`<span class="wo">${noteIcon}<span>${n.note}</span></span>`}</span>`;
-  })}`;
 }
 const busyHint = (u, d) => u && runOn(u.id, d) && h`<small class="err">${u.name} hat an diesem Tag keine Zeit</small>`;
 const dutyLine = (id, d) => { const u = byId(dutyNow(id, d)); return u && h`<div><span class="who"><u style="--u:${u.color}"></u>Verantwortlich: ${u.name}</span>${runOn(u.id, d) && h`<br>${busyHint(u, d)}`}</div>`; };
@@ -766,8 +717,8 @@ document.addEventListener('pointermove', e => {
   }, null, []);
 }, true));
 async function showDay(day) {
-  const stay = inView(day); S.touched = true; goTo(day);
-  if (stay) drawCalendar(); else await V.kalender();
+  S.day = day;
+  if (day.slice(0, 7) !== S.month) { S.month = day.slice(0, 7); await V.kalender(); } else drawCalendar();
 }
 document.addEventListener('keydown', () => { pointer = 'key'; }, true);
 A.day = async d => {
@@ -775,7 +726,7 @@ A.day = async d => {
   const mouse = pointer === 'mouse', now = performance.now();
   if (mouse && now - last.t < 500 && (last.jump || last.d === d.d)) { const jump = last.jump; last = { t: 0 }; await jump; freshDay(); return; }
   last = { t: now, d: d.d };
-  const jump = !inView(d.d), load = showDay(d.d);
+  const jump = d.d.slice(0, 7) !== S.month, load = showDay(d.d);
   if (jump && mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); } else await load; // Knopf nicht sperren, der zweite Klick soll ankommen
 };
 /* Ein Stand wurde auf frei gestellt: Notizen auf Wunsch gleich mit löschen. */
@@ -822,7 +773,7 @@ F.event = async f => {
     throw new ApiError({ error: `${e.message} ${e.data.conflicts.map(c => `${c.title}, ${range(c)}`).join('; ')}` }, 409);
   }
   dlg.close(); toast('Termin gespeichert');
-  if (!(S.back && pending())) goTo(d.start.slice(0, 10));
+  if (!(S.back && pending())) { S.day = d.start.slice(0, 10); S.month = S.day.slice(0, 7); }
   await done();
 };
 
@@ -963,12 +914,10 @@ V.konto = async () => {
   const seq = S.seq, r = await api('GET', 'me'); S.me = r.me; if (seq !== S.seq) return;
   page(h`<div class="set"><section class="col"><div><h3>Erinnerung per E-Mail</h3><p class="mut">Du bekommst sie morgens ab 7 Uhr an ${S.me.email}, aber nur für Termine, für die du verantwortlich bist. Ohne Haken kommt keine Erinnerung.</p></div>${!r.mail && h`<p class="note">Der E-Mail-Versand ist noch nicht eingerichtet. Das geht unter „System“, nur für Administratoren.</p>`}
   <form class="col" data-form="remind"><fieldset class="rmd"><legend>Wie lange vorher?</legend>${[1, 2, 3, 4, 5, 6, 7].map(n => h`<label class="chk"><input type="checkbox" data-day="${n}" ${raw(S.me.remind.includes(n) ? 'checked' : '')}>${n === 1 ? '1 Tag' : n === 7 ? '7 Tage (1 Woche)' : `${n} Tage`}</label>`)}</fieldset><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section>
-  ${S.me.views.length > 1 && h`<section class="col"><div><h3>Startansicht im Kalender</h3><p class="mut">So öffnet sich der Kalender bei dir. Umschalten kannst du dort jederzeit.</p></div><form class="col" data-form="view"><div class="two">${[['pc', 'Computer und Tablet'], ['phone', 'Handy']].map(([k, n]) => h`<label>${n}<select name="${k}">${S.me.views.map(v => h`<option value="${v}" ${raw(S.me['view_' + k] === v ? 'selected' : '')}>${MODES[v]}</option>`)}</select></label>`)}</div><p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section>`}
   <section class="col"><h3>Zwei-Faktor-Anmeldung (2FA)</h3>${S.me.totp ? h`<p><b class="ok">Aktiv.</b> Du hast noch ${S.me.recovery_left} Wiederherstellungscodes.</p>` : h`<p>Beim Anmelden wird zusätzlich ein Code aus einer Authenticator-App auf deinem Handy abgefragt.</p>`}
   <form class="col" data-form="${S.me.totp ? 'totpOff' : 'totpOn'}"><label>Passwort zur Bestätigung${pw(`name="password" type="password" required autocomplete="current-password"`)}</label><p class="err" role="alert"></p><div><button class="b ${S.me.totp ? 'o' : 'p'}">${S.me.totp ? '2FA ausschalten' : '2FA einrichten'}</button></div></form></section>
   <section class="col">${passwordForm('Passwort ändern')}</section></div>`);
 };
-F.view = async f => { const d = formData(f); await api('PUT', 'me/view', d); S.me.view_pc = d.pc; S.me.view_phone = d.phone; S.mode = null; S.touched = false; S.from = monday(S.cfg.today); S.month = S.cfg.today.slice(0, 7); toast('Gespeichert'); };
 F.remind = async f => { await api('PUT', 'me/remind', { days: $$('[data-day]:checked', f).map(b => +b.dataset.day) }); toast('Gespeichert'); };
 F.totpOn = async f => { const r = await api('POST', 'me/totp/start', formData(f)); open(h`<form class="col" data-form="totpConfirm"><h2>2FA einrichten</h2><p>Scanne den QR-Code mit deiner Authenticator-App und gib den angezeigten Code ein.</p><img class="qr" alt="QR-Code für die Authenticator-App" src="${r.qr}"><p>Oder von Hand eintragen:</p><code>${r.secret}</code><label>Code<input id="code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label><p class="err" role="alert"></p><button class="b p">Aktivieren</button></form>`); };
 F.totpConfirm = async f => { const r = await api('POST', 'me/totp/confirm', formData(f)); await V.konto(); open(h`<div class="col"><h2>2FA ist aktiv</h2><p>Bewahre diese Wiederherstellungscodes sicher auf. Jeder ersetzt einmal den Code, falls dein Handy fehlt.</p><code class="pre">${r.codes.join('\n')}</code><p class="mut">Sie werden nur jetzt angezeigt.</p><button class="b p" data-do="close">Ich habe sie gespeichert</button></div>`); };
@@ -987,7 +936,6 @@ V.system = async () => {
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein. Ist für einen Termin niemand verantwortlich, werden diese Adressen 7 Tage vorher daran erinnert.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
   <form class="col" data-form="mail"><label>Empfänger (eine Adresse pro Zeile)<textarea name="notify" rows="3">${d.notify.join('\n')}</textarea></label><div class="two"><label>SMTP-Server<input name="host" value="${m.host}" placeholder="smtp.example.org"></label><label>Port<input type="number" name="port" min="1" max="65535" required value="${m.port}"></label></div><label>Verschlüsselung<select name="security">${[['starttls', 'STARTTLS (meist Port 587)'], ['ssl', 'TLS (meist Port 465)'], ['none', 'Keine (nur im eigenen Netz)']].map(([k, n]) => h`<option value="${k}" ${raw(k === m.security ? 'selected' : '')}>${n}</option>`)}</select></label><label>Absenderadresse<input name="sender" type="email" value="${m.sender}"></label><div class="two"><label>Benutzername<input name="user" value="${m.user}" autocomplete="off"></label><label>Passwort${pw(`name="password" type="password" autocomplete="new-password" placeholder="${m.has_password ? 'Gespeichert' : ''}"`)}</label></div><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button><button type="button" class="b o" data-do="testMail">Testmail an mich</button></div></form></section>
-  <section class="col"><div><h3>Ansichten im Kalender</h3><p class="mut">Diese Ansichten stehen allen Benutzern im internen Kalender zur Wahl. Gäste sehen immer den Monat.</p></div><form class="col" data-form="views">${Object.entries(MODES).map(([k, n]) => h`<label class="chk"><input type="checkbox" data-view="${k}" ${raw(S.me.views.includes(k) ? 'checked' : '')}>${n}</label>`)}<p class="err" role="alert"></p><div><button class="b p">Speichern</button></div></form></section>
   <section class="col"><div><h3>Kalenderwochen</h3><p class="mut">Die Nummer der Woche steht links neben jeder Zeile, im öffentlichen und im internen Kalender.</p></div><label class="chk"><input type="checkbox" data-do="weeksOn" ${raw(S.cfg.weeks ? 'checked' : '')}>Kalenderwochen anzeigen</label></section>
   <section class="col"><div><h3>Individuelle Termine</h3><p class="mut">Eingeschaltet können alle Benutzer über „Termin an diesem Tag“ eigene Termine anlegen. Ausgeschaltet ist das für alle ausgeblendet, auch für Administratoren, den ICS-Import und verbundene Handys. Vorhandene Termine bleiben und lassen sich weiter ändern oder löschen. Anfragen und Status sind nicht betroffen.</p></div><label class="chk"><input type="checkbox" data-do="ownOn" ${raw(d.own_events ? 'checked' : '')}>Benutzer können eigene Termine anlegen</label></section>
   <section class="col"><div><h3>Gästebuchung</h3><p class="mut">Eingeschaltet sehen Gäste den öffentlichen Kalender und können Termine anfragen. Ausgeschaltet erscheint dort nur die Anmeldung. Termine, Anfragen und schon verschickte Links bleiben erhalten.</p></div><label class="chk"><input type="checkbox" data-do="guestsOn" ${raw(d.guest_booking ? 'checked' : '')}>Öffentlicher Kalender und Anfragen für Gäste</label><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</section>
@@ -1042,7 +990,6 @@ const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${
 A.restore = d => restoreForm(d.n); A.restoreUp = () => restoreForm('');
 F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); paint(document.documentElement, S.cfg.colors); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
 F.mail = async f => { const d = formData(f); await api('PUT', 'admin/mail', { ...d, port: +d.port, notify: d.notify.split(/[\s,;]+/).filter(Boolean) }); toast('Gespeichert'); await V.system(); };
-F.views = async f => { await api('PUT', 'admin/views', { views: $$('[data-view]:checked', f).map(b => b.dataset.view) }); S.me = (await api('GET', 'me')).me; toast('Gespeichert'); };
 A.ownOn = async (d, e) => {
   const on = e.checked;
   try { await api('PUT', 'admin/own-events', { on }); } catch (x) { e.checked = !on; throw x; }

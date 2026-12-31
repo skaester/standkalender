@@ -866,26 +866,16 @@ def test_own_events_switch():
     b.api("POST", "events", ev(day))
 
 
-def test_views():
-    a, b = user(), user("zwei@example.org", "user")
-    m = b.api("GET", "me")["me"]
-    assert (m["view_pc"], m["view_phone"], m["views"]) == ("month", "month", ["month", "two", "week"])
-    b.api("PUT", "me/view", {"pc": "two", "phone": "week"})
-    b.api("PUT", "me/view", {"pc": "x", "phone": "week"}, code=400)
-    m = b.api("GET", "me")["me"]
-    assert (m["view_pc"], m["view_phone"]) == ("two", "week") and a.api("GET", "me")["me"]["view_pc"] == "month"
-    b.api("PUT", "admin/views", {"views": ["week"]}, code=403)
-    for bad in ([], ["x"], None):
-        a.api("PUT", "admin/views", {"views": bad}, code=400)
-    a.api("PUT", "admin/views", {"views": ["week", "month"]})
-    assert b.api("GET", "me")["me"]["views"] == ["month", "week"]
-    day = monday()
-    a.api("POST", "events", ev(day, title="Drin"))
-    a.api("POST", "events", ev(day + dt.timedelta(days=14), title="Später"))
-    c = b.api("GET", f"calendar?from={day + dt.timedelta(days=2)}")  # beginnt immer am Montag
-    assert list(c["days"]["1"]) == [str(day + dt.timedelta(days=i)) for i in range(14)]
-    assert [e["title"] for e in c["events"]] == ["Drin"] and c["views"] == ["month", "week"]
-    b.api("GET", "calendar?from=quatsch", code=400)
+def test_migration_removes_views():
+    a = user()
+    before = [r["name"] for r in db.all("PRAGMA table_info(users)")]
+    db.put("views", ["week"])
+    for col in ("view_pc", "view_phone"):
+        db.run(f"ALTER TABLE users ADD COLUMN {col} TEXT NOT NULL DEFAULT 'month'")
+    db.run("PRAGMA user_version=13")
+    db.close()
+    assert [r["name"] for r in db.all("PRAGMA table_info(users)")] == before
+    assert not db.one("SELECT 1 FROM settings WHERE key='views'") and a.api("GET", "calendar?month=2027-02")
 
 
 def test_calendar_weeks_switch():
@@ -1146,8 +1136,7 @@ def test_reminder_series_and_migration(monkeypatch):
     db.run("DROP TABLE reminded")
     db.run("DROP TABLE day_resp")
     db.run("ALTER TABLE events DROP COLUMN resp")
-    for col in ("remind", "view_pc", "view_phone"):
-        db.run(f"ALTER TABLE users DROP COLUMN {col}")
+    db.run("ALTER TABLE users DROP COLUMN remind")
     db.run("PRAGMA user_version=10")
     db.close()
     assert db.one("SELECT resp FROM events")["resp"] == 1 and db.one("SELECT remind FROM users")["remind"] == "[1]"

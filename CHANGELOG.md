@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.24.0
+- Die Ansichten „2 Wochen“ und „Woche“ sind wieder entfernt, samt Menü und Startansicht; der interne Kalender zeigt den Monat
+
 ## 1.23.1
 - Die Ansicht wird über ein Icon mit Auswahlmenü neben den Pfeilen gewählt, „Heute“ steht ebenfalls darin
 
