@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.21.0
+- Handy: in der Ansicht „Alle“ eine eigene Zeile je Stand mit Punkt der verantwortlichen Person und Statuslinie
+
 ## 1.20.1
 - Handy: Punkt der verantwortlichen Person steht im Kalenderfeld vor der Statuslinie
 
