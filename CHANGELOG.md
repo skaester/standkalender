@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.29.1
+- Betrachter sehen nur noch im Kalender, wie weit die Stände belegt sind: Status, Plätze, Schießzeit und Schließzeiten
+- Namen, Termine, Notizen, Dienste, Anfragen, E-Mails und die Synchronisation sind für sie gesperrt
+
 ## 1.29.0
 - Neue Rolle „Betrachter“: sieht Kalender, Dienste, Anfragen mit Kontaktdaten und Urlaub, kann aber nichts ändern, auch nicht über verbundene Handys
 - Die Rolle wird beim Anlegen oder über den Stift in der Benutzerliste gewählt

@@ -172,7 +172,7 @@ def fetch(table, rid):
 
 def need(role="user", fresh=False):
     """Verlangt eine Anmeldung. fresh=True erlaubt auch Konten, die ihr Startpasswort noch ändern müssen.
-    Betrachter dürfen nur lesen. Alles Schreibende ist ihnen verwehrt, außer es ist mit role="any" ausdrücklich erlaubt."""
+    Betrachter sehen nur die Belegung. Für sie ist alles gesperrt, was nicht mit role="any" ausdrücklich erlaubt ist."""
     def deco(fn):
         @functools.wraps(fn)
         def inner(*a, **k):
@@ -185,8 +185,8 @@ def need(role="user", fresh=False):
                 raise Err("Bitte zuerst das Passwort ändern.", 403)
             if role == "admin" and u["role"] != "admin":
                 raise Err("Dafür fehlen dir die Rechte.", 403)
-            if role == "user" and u["role"] == "viewer" and request.method not in ("GET", "HEAD"):
-                raise Err("Mit deinem Konto kannst du alles ansehen, aber nichts ändern.", 403)
+            if u["role"] == "viewer" and role != "any":
+                raise Err("Mit deinem Konto kannst du nur die Belegung ansehen.", 403)
             g.user = u
             return fn(*a, **k)
         return inner
@@ -244,7 +244,7 @@ def login_session(user, login=False):
 def me(u):
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
             "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"]), "assign_mail": bool(u["assign_mail"]),
-            "open_requests": db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"]}
+            "open_requests": db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"] if u["role"] != "viewer" else 0}
 
 
 PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d94a3d", "#a3821a", "#64748b", "#b5388a")
@@ -522,19 +522,15 @@ def public_request():
 
 def notify_new(r, info, subject):
     """Alle eingetragenen Empfänger bekommen persönliche Knöpfe zum Entscheiden."""
-    for rcpt in db.get("notify"):
+    for rcpt in jobs.recipients():
         text, html = f"Es gibt eine neue Terminanfrage.\n\n{info}\n\n", ""
-        if not BASE_URL or is_viewer(rcpt):  # Betrachter werden informiert, entscheiden aber nicht
+        if not BASE_URL:
             text += "Details stehen im internen Bereich.\n"
         else:
             link = f"{BASE_URL}/anfrage#{decision_token(r, rcpt)}"
             text += f"Bestätigen oder ablehnen: {link}\n\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
             html = request_mail(info, link)
         jobs.queue(rcpt, subject, text, html)
-
-
-def is_viewer(mail):
-    return bool(db.one("SELECT 1 FROM users WHERE lower(email)=? AND role='viewer'", mail.lower()))
 
 
 def request_mail(info, link):
@@ -574,7 +570,7 @@ def by_token(token):
     except (BadData, ValueError, TypeError):
         raise gone from None
     r = db.one("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE r.id=?", rid)
-    if not r or fingerprint(r) != mark or rcpt not in db.get("notify") or is_viewer(rcpt):
+    if not r or fingerprint(r) != mark or rcpt not in jobs.recipients():
         raise gone
     if r["end"] < events.now().strftime(events.FMT):
         raise Err("Dieser Termin liegt in der Vergangenheit.")
@@ -664,7 +660,7 @@ def cancel_do():
              if x["manual"] == "full" else "Der Termin ist aus dem Kalender entfernt.\n")
     if BASE_URL:
         text += f"\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
-    for rcpt in db.get("notify"):
+    for rcpt in jobs.recipients():
         jobs.queue(rcpt, f"Termin abgesagt: {e['stand']}, {start:%d.%m.%Y}", text)
     return ok()
 
@@ -756,7 +752,7 @@ def logout():
 
 
 @app.get("/api/me")
-@need(fresh=True)
+@need("any", fresh=True)
 def get_me():
     return ok(me=me(g.user), mail=bool(db.get("smtp")["host"]))
 
@@ -834,13 +830,17 @@ def totp_off():
 # --- Kalender -------------------------------------------------------------------------------------------------------
 
 @app.get("/api/calendar")
-@need()
+@need("any")
 def calendar():
     stands = db.all("SELECT * FROM stands WHERE active=1 ORDER BY position, id")
     first, count = month_arg()
     begin, stop = (dt.datetime.combine(first + dt.timedelta(days=n), dt.time()) for n in (0, count))
     ids = [s["id"] for s in stands]
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
+    if g.user["role"] == "viewer":
+        return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=[], away=[], stands=stands,
+                  hours=db.get("hours"), days=load_only(ids, first, count), events=[], today=events.now().date().isoformat(), duty=[], notes=[],
+                  open_requests=0, requests=[])
     evs, asked = events.between(ids, begin, stop), request_ids(lo)
     for e in evs:
         e["note"] = split_link(e["note"])[0]
@@ -851,6 +851,15 @@ def calendar():
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", lo, stop.date().isoformat()))
+
+
+def load_only(ids, first, count):
+    """Belegung für Betrachter: Status und Zahlen, aber nicht, wodurch oder durch wen sie zustande kommen."""
+    public = {c["title"] for c in db.all("SELECT title FROM closures WHERE public=1")}
+    return {sid: {d: {"status": x["status"], "auto": x["status"], "manual": None, "extra": 0, "real": x["used"], "used": x["used"], "cap": x["cap"],
+                      "events": 0, "groups": 0, "persons": 0, "holiday": x["holiday"], "nobody": False, "by": None,
+                      "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")}
+                  for d, x in days.items()} for sid, days in events.days(ids, first, count).items()}
 
 
 def request_ids(since):
@@ -1440,7 +1449,7 @@ def devices():
 
 
 @app.post("/api/devices")
-@need("any")
+@need()
 def add_device():
     from .dav import device_hash
     name, pw = text(body(), "name", "Gerätename", 60), new_password()
@@ -1450,7 +1459,7 @@ def add_device():
 
 
 @app.delete("/api/devices/<int:did>")
-@need("any")
+@need()
 def del_device(did):
     db.run("DELETE FROM devices WHERE id=? AND user_id=?", did, g.user["id"])
     return ok()

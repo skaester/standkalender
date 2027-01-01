@@ -79,6 +79,12 @@ def describe(e, stand, left):
     return "\n".join(x for x in lines if x)
 
 
+def recipients():
+    """Eingetragene Empfänger ohne Betrachter, denn die E-Mails enthalten Einzelheiten zu Terminen."""
+    lookers = {u["email"].lower() for u in db.all("SELECT email FROM users WHERE role='viewer'")}
+    return [x for x in db.get("notify") if x.lower() not in lookers]
+
+
 def assigned(uid, by, info, series=False):
     """Meldet einer Person, dass jemand anderes sie als verantwortlich eingetragen hat."""
     u = db.one("SELECT * FROM users WHERE id=?", uid or 0)
@@ -122,7 +128,7 @@ def reminders():
         for e in events.between(list(stands), begin, begin + dt.timedelta(days=8)):
             u, day = users.get(e["resp"]) or users.get(duty.get((e["stand_id"], e["start"][:10]))), e["start"][:10]
             left = (dt.date.fromisoformat(day) - today).days
-            if left < 0 or e["end"] <= now.strftime(events.FMT) or not (u or db.get("notify")):
+            if left < 0 or e["end"] <= now.strftime(events.FMT) or not (u or recipients()):
                 continue
             # Ein verpasster Zeitpunkt wird nachgeholt, aber nur der letzte.
             due = min((d for d in (json.loads(u["remind"]) if u else NOBODY_DAYS) if d >= left), default=None)
@@ -141,7 +147,7 @@ def reminders():
                       f"Hallo {u['name']},\n\ndu bist für {'diese Termine' if many else 'diesen Termin'} verantwortlich:\n\n{info}{link}\n\n"
                       "Wann du erinnert wirst, stellst du im internen Bereich unter „Mein Konto“ ein.\n")
             else:
-                for rcpt in db.get("notify"):
+                for rcpt in recipients():
                     queue(rcpt, f"Niemand verantwortlich: {len(items)} Termine" if many else "Niemand verantwortlich für einen Termin",
                           f"Für {'diese Termine' if many else 'diesen Termin'} ist noch niemand verantwortlich:\n\n{info}{link}\n\n"
                           "Öffne den Termin im Kalender und wähle dort eine verantwortliche Person aus.\n")

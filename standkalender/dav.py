@@ -122,9 +122,9 @@ class Rights(BaseRights):
         parts = [p for p in pathutils.strip_path(path).split("/") if p]
         if not user or (parts and parts[0] != user):
             return ""
-        if len(parts) == 2:
-            return "rw" if db.one("SELECT 1 FROM users WHERE email=? AND role<>'viewer'", user) else "r"  # Betrachter nur lesen
-        return "R" if len(parts) < 2 else ""
+        if db.one("SELECT 1 FROM users WHERE email=? AND role='viewer'", user):
+            return ""  # Betrachter sehen nur die Belegung, keine Termine
+        return "R" if len(parts) < 2 else "rw" if len(parts) == 2 else ""
 
 
 def device_hash(password):

@@ -1342,8 +1342,12 @@ def test_viewer():
     a, day = user(), monday()
     b, c = user("b@example.org", "user"), user("v@example.org", "user")
     x = {"date": str(day), "on": True}
-    a.api("POST", "events", ev(day, title="Training", resp=3, note="Schlüssel"))
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Stand 1", "active": True, "capacity": 6}]})
+    a.api("POST", "events", ev(day, title="Training", resp=3, note="Schlüssel", persons=4))
     a.api("PUT", "duty", {"date": str(day), "user": 3, "stands": [1]})
+    a.api("PUT", "note", {"stand": 1, "date": str(day), "note": "Geheim"})
+    later = day + dt.timedelta(days=1)
+    a.api("POST", "closures", {"first": str(later), "last": str(later), "title": "Umbau", "public": False, "stands": None})
     c.api("PUT", "absence", x)
     edit = {"name": "V", "color": "#112233"}
     a.api("PUT", "admin/users/3", edit | {"role": "chef"}, 400)
@@ -1352,24 +1356,25 @@ def test_viewer():
     a.api("PUT", "admin/users/3", edit | {"role": "viewer"})
     assert db.one("SELECT resp FROM events")["resp"] is None and not db.all("SELECT * FROM day_resp") and not db.all("SELECT * FROM absences")
     C().api("POST", "public/requests", req(day))
-    # lesen: alles außer der Verwaltung
+    # Nur die Belegung, ohne Namen, Termine, Notizen und Anfragen
     cal = c.api("GET", f"calendar?month={day:%Y-%m}")
-    assert cal["events"][0]["title"] == "Training" and c.api("GET", "requests")["requests"][0]["email"]
-    for url in ("closures", "duties", "devices", "me", "stands/1/ics"):
-        assert c.get("/api/" + url).status_code == 200
-    c.api("GET", "admin/users", code=403)
-    # schreiben: nichts. Alle schreibenden Adressen prüfen, auch künftige.
-    allowed = {"/api/me/password", "/api/me/totp/start", "/api/me/totp/confirm", "/api/me/totp/off", "/api/devices", "/api/devices/<int:did>"}
+    info = cal["days"]["1"][str(day)]
+    assert (info["status"], info["used"], info["cap"]) == ("partial", 4, 6)
+    assert not any(cal[k] for k in ("events", "users", "away", "duty", "notes", "requests", "open_requests"))
+    text = json.dumps([cal, c.api("GET", "me")], ensure_ascii=False)
+    for word in ("Training", "Schlüssel", "Geheim", "Umbau", "@example.org", "0151"):
+        assert word not in text.replace("v@example.org", "")
+    # Alle anderen Adressen sind gesperrt, auch künftige.
+    allowed = {"/api/me", "/api/calendar", "/api/me/password", "/api/me/totp/start", "/api/me/totp/confirm", "/api/me/totp/off"}
     seen = 0
     for r in web.app.url_map.iter_rules():
-        for m in r.methods & {"POST", "PUT", "DELETE"}:
-            if r.rule in allowed or r.rule.startswith(("/api/public", "/api/login", "/api/logout", "/api/decision", "/api/cancel")):
+        for m in r.methods & {"GET", "POST", "PUT", "DELETE"}:
+            if r.rule in allowed or not r.rule.startswith("/api/") or r.rule.startswith(("/api/public", "/api/login", "/api/logout", "/api/decision", "/api/cancel")):
                 continue
             url = re.sub(r"<int:\w+>", "1", r.rule).replace("<action>", "confirm").replace("<any(light, dark):mode>", "light").replace("<name>", "x")[5:]
-            c.api(m, url, {}, 403)
+            c.api(m, url, None if m == "GET" else {}, 403)
             seen += 1
-    assert seen > 25
-    c.api("POST", "devices", {"name": "Handy"})
+    assert seen > 35
     # nicht einteilbar und nicht mitgezählt, wenn alle keine Zeit haben
     a.api("PUT", "duty", {"date": str(day), "user": 3, "stands": [1]}, 400)
     a.api("POST", "events", ev(day, resp=3), 400)
@@ -1379,7 +1384,7 @@ def test_viewer():
     assert pub(day) == "full"
 
 
-def test_viewer_gets_no_buttons(monkeypatch):
+def test_viewer_gets_no_mail(monkeypatch):
     user()
     user("v@example.org", "viewer")
     monkeypatch.setattr(web, "BASE_URL", "https://x.example")
@@ -1387,7 +1392,7 @@ def test_viewer_gets_no_buttons(monkeypatch):
     db.put("notify", ["admin@example.org", "v@example.org"])
     C().api("POST", "public/requests", req(monday()))
     mails = {m["rcpt"]: m["body"] for m in db.all("SELECT * FROM outbox")}
-    assert "/anfrage#" in mails["admin@example.org"] and "/anfrage#" not in mails["v@example.org"]
+    assert "/anfrage#" in mails["admin@example.org"] and "v@example.org" not in mails
     r = db.one("SELECT * FROM requests")
     with web.app.app_context():
         token = web.decision_token(r, "v@example.org")

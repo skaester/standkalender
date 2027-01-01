@@ -423,17 +423,19 @@ const passwordForm = title => h`<form class="col" data-form="password"><h3>${tit
 F.password = async f => { const first = S.me.must_change; S.me = (await api('POST', 'me/password', formData(f))).me; toast('Passwort gespeichert'); if (first) enter(S.me); else f.reset(); };
 
 /* ---------- Interner Bereich ---------- */
-const VIEWS = { kalender: ['Kalender', 'cal'], dienste: ['Dienste', 'duty'], anfragen: ['Anfragen', 'in'], urlaub: ['Urlaub', 'off'], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync'], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
+const VIEWS = { kalender: ['Kalender', 'cal'], dienste: ['Dienste', 'duty', 2], anfragen: ['Anfragen', 'in', 2], urlaub: ['Urlaub', 'off', 2], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync', 2], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
 const V = {};
 const ROLES = { viewer: 'Betrachter', user: 'Benutzer', admin: 'Administrator' };
-/* Betrachter sehen alles außer der Verwaltung, ändern aber nichts. Durchgesetzt wird das auf dem Server. */
+/* Betrachter sehen nur, wie weit die Stände belegt sind. Durchgesetzt wird das auf dem Server. */
 const looker = () => S.me.role === 'viewer';
+/* VIEWS, dritter Wert: 1 = nur Administratoren, 2 = nicht für Betrachter */
+const mayOpen = k => { const n = VIEWS[k][2]; return !n || (n === 1 ? S.me.role === 'admin' : !looker()); };
 /* Wer verantwortlich sein kann. now: bereits eingetragene Person, sie bleibt immer wählbar. */
 const crew = now => S.cal.users.filter(u => u.role !== 'viewer' || u.id === now);
 function enter(me) { S.me = me; S.open = me.open_requests; S.stand = null; if (me.must_change) mustChange(); else guarded(route, null, []); }
 async function route() {
   if (!S.me) return;
-  let [v, id] = location.hash.slice(1).split('/'); if (!VIEWS[v] || (VIEWS[v][2] && S.me.role !== 'admin')) v = 'kalender';
+  let [v, id] = location.hash.slice(1).split('/'); if (!VIEWS[v] || !mayOpen(v)) v = 'kalender';
   if (dlg.open) { S.back = false; dlg.close(); }
   S.focus = +id || 0; S.view = v; S.seq++; await V[v]();
   const to = S.jump; S.jump = ''; if (to && v === 'kalender' && S.view === v && S.day === to) freshDay();
@@ -446,7 +448,7 @@ A.home = async () => {
 };
 const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
 /* Ohne Gästebuchung kommen keine neuen Anfragen. Der Punkt bleibt nur, solange noch eine offen ist oder ein Link dorthin führt. */
-const menu = () => { const n = S.open; return h`${Object.entries(VIEWS).filter(([k, x]) => (!x[2] || S.me.role === 'admin') && (k !== 'anfragen' || S.cfg.guests || n > 0 || S.view === k)).map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}`; };
+const menu = () => { const n = S.open; return h`${Object.entries(VIEWS).filter(([k]) => mayOpen(k) && (k !== 'anfragen' || S.cfg.guests || n > 0 || S.view === k)).map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}`; };
 function page(content, right = '') {
   redraw(h`<div class="app"><div class="side"><h1><button class="name" data-do="home" title="Zum aktuellen Tag">${logo('dark')}<span>${S.cfg.org}</span></button></h1><nav>${menu()}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
   <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}</div></div>${logoutBtn}</div>${content}</main></div>`);
@@ -636,7 +638,7 @@ function dayInfo() {
     const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
     return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
-    ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
+    ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${!looker() && dayEvents(x, evs, ups)}</section>`;
   })}${!looker() && h`<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`}`;
 }
 const busyHint = (u, d) => u && runOn(u.id, d) && h`<small class="err">${u.name} hat an diesem Tag keine Zeit</small>`;
@@ -842,13 +844,13 @@ F.event = async f => {
 };
 
 const requestHead = r => h`<div><b>${r.name}</b><br>${range(r)} · ${r.stand}${r.persons > 0 && ` · ${people(r.persons)}`}<br><span class="mut"><a href="mailto:${r.email}">${r.email}</a> · <a href="tel:${r.phone.replace(/[^+\d]/g, '')}">${r.phone}</a></span>${r.message && h`<p class="pre">${r.message}</p>`}</div>`;
-const requestInfo = r => h`${requestHead(r)}${r.day_groups > 0 && h`<p>An diesem Tag schon angemeldet: ${groups(r.day_groups, r.day_persons)}</p>`}${r.objections.map(t => h`<p class="err">${t}</p>`)}${r.conflicts.length > 0 && h`<p class="${r.whole ? 'mut' : 'err'}">${r.whole ? 'Termine an diesem Tag' : 'Überschneidet sich mit'}: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}${!looker() && h`<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div>`}`;
+const requestInfo = r => h`${requestHead(r)}${r.day_groups > 0 && h`<p>An diesem Tag schon angemeldet: ${groups(r.day_groups, r.day_persons)}</p>`}${r.objections.map(t => h`<p class="err">${t}</p>`)}${r.conflicts.length > 0 && h`<p class="${r.whole ? 'mut' : 'err'}">${r.whole ? 'Termine an diesem Tag' : 'Überschneidet sich mit'}: ${r.conflicts.map(c => `${c.title} (${c.start.slice(11)} bis ${c.end.slice(11)})`).join(', ')}</p>`}<div class="row"><button class="b p s" data-do="decide" data-id="${r.id}" data-a="confirm">Bestätigen</button><button class="b o s" data-do="decide" data-id="${r.id}" data-a="reject">Ablehnen</button></div>`;
 V.anfragen = async () => {
   const seq = S.seq, l = (await api('GET', 'requests')).requests; if (seq !== S.seq) return;
   const o = l.filter(r => r.status === 'open'), done = l.filter(r => r.status !== 'open'); S.open = o.length;
   const info = requestHead, focus = S.focus; S.done = done; S.focus = 0;
   page(h`<div class="narrow">${focus > 0 && !l.some(r => r.id === focus) && h`<p class="note" role="status">Diese Anfrage wurde gelöscht.</p>`}<h3>Offen</h3>${o.length ? o.map(r => h`<div class="req" id="r${r.id}">${requestInfo(r)}</div>`) : h`<p class="mut" style="padding:12px 0">Keine offenen Anfragen.</p>`}
-  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req" id="r${r.id}">${info(r)}<b>${settled(r)}</b>${!looker() && h`<div class="row wrap">${r.again && h`<button class="b p s" data-do="again" data-id="${r.id}">Doch bestätigen</button>`}<button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div>`}</div>`)}`}</div>`);
+  ${done.length > 0 && h`<h3 style="padding-top:30px">Bearbeitet</h3>${done.map(r => h`<div class="req" id="r${r.id}">${info(r)}<b>${settled(r)}</b><div class="row wrap">${r.again && h`<button class="b p s" data-do="again" data-id="${r.id}">Doch bestätigen</button>`}<button class="b o s" data-do="delRequest" data-id="${r.id}">${r.event ? 'Kontakt und Termin löschen' : 'Kontaktdaten löschen'}</button></div></div>`)}`}</div>`);
   const hit = focus > 0 && $('#r' + focus); if (hit) { hit.classList.add('hit'); hit.scrollIntoView({ block: 'center' }); }
 };
 A.decide = async d => {
@@ -925,12 +927,12 @@ V.urlaub = async edit => {
   const c = edit || { first: d.today, last: d.today, title: '', public: 0, stands: null };
   const when = x => x.first === x.last ? short(x.first) : `${short(x.first)} bis ${short(x.last)}`;
   const row = x => { const n = x.affected && [[x.affected.events.length, 'Termin', 'Termine'], [x.affected.requests.length, 'offene Anfrage', 'offene Anfragen']].filter(y => y[0]).map(([k, a, b]) => `${k} ${k === 1 ? a : b}`).join(' und ');
-    return h`<div class="tr"><div><b>${x.title}</b><br>${when(x)}<br><small class="mut">${x.stands ? d.stands.filter(s => x.stands.includes(s.id)).map(s => s.name).join(', ') || 'Nur inaktive Stände' : 'Alle Stände'} · ${x.public ? 'Bezeichnung öffentlich' : 'Bezeichnung nur intern'}</small>${n && h`<br><button class="lnk" data-do="affected" data-id="${x.id}">${n} in diesem Zeitraum</button>`}</div>${!looker() && h`<div class="row"><button class="ic blue" data-do="editClosure" data-id="${x.id}" aria-label="${x.title} bearbeiten" title="Bearbeiten">${icon('edit')}</button><button class="ic red" data-do="rmClosure" data-id="${x.id}" aria-label="${x.title} löschen" title="Löschen">${icon('trash')}</button></div>`}</div>`; };
+    return h`<div class="tr"><div><b>${x.title}</b><br>${when(x)}<br><small class="mut">${x.stands ? d.stands.filter(s => x.stands.includes(s.id)).map(s => s.name).join(', ') || 'Nur inaktive Stände' : 'Alle Stände'} · ${x.public ? 'Bezeichnung öffentlich' : 'Bezeichnung nur intern'}</small>${n && h`<br><button class="lnk" data-do="affected" data-id="${x.id}">${n} in diesem Zeitraum</button>`}</div><div class="row"><button class="ic blue" data-do="editClosure" data-id="${x.id}" aria-label="${x.title} bearbeiten" title="Bearbeiten">${icon('edit')}</button><button class="ic red" data-do="rmClosure" data-id="${x.id}" aria-label="${x.title} löschen" title="Löschen">${icon('trash')}</button></div></div>`; };
   const now = d.closures.filter(x => x.last >= d.today), old = d.closures.filter(x => x.last < d.today).reverse();
-  page(h`<div class="set">${!looker() && h`<section class="col"><div><h3>${c.id ? 'Schließzeit bearbeiten' : 'Schließzeit eintragen'}</h3><p class="mut">In diesem Zeitraum erscheinen die Stände als geschlossen und können nicht angefragt werden. Einzelne Tage kannst du im Kalender über den Status trotzdem öffnen.</p></div>
+  page(h`<div class="set"><section class="col"><div><h3>${c.id ? 'Schließzeit bearbeiten' : 'Schließzeit eintragen'}</h3><p class="mut">In diesem Zeitraum erscheinen die Stände als geschlossen und können nicht angefragt werden. Einzelne Tage kannst du im Kalender über den Status trotzdem öffnen.</p></div>
   <form class="col" data-form="closure" data-id="${c.id}"><div class="two"><label>Erster Tag${dateIn('sd', c.first, 'Erster Tag')}</label><label>Letzter Tag${dateIn('ed', c.last, 'Letzter Tag')}</label></div><label>Bezeichnung<input name="title" required maxlength="80" value="${c.title}" placeholder="z. B. Sommerferien"></label>
   ${d.stands.length > 1 && h`<fieldset><legend>Gilt für</legend>${d.stands.map(s => h`<label class="chk"><input type="checkbox" data-stand="${s.id}" ${raw(!c.stands || c.stands.includes(s.id) ? 'checked' : '')}>${s.name}</label>`)}</fieldset>`}
-  <label class="chk"><input type="checkbox" name="public" ${raw(c.public ? 'checked' : '')}>Bezeichnung öffentlich anzeigen</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button>${c.id && h`<button type="button" class="b o" data-do="newClosure">Abbrechen</button>`}</div></form></section>`}
+  <label class="chk"><input type="checkbox" name="public" ${raw(c.public ? 'checked' : '')}>Bezeichnung öffentlich anzeigen</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Speichern</button>${c.id && h`<button type="button" class="b o" data-do="newClosure">Abbrechen</button>`}</div></form></section>
   <section class="col"><h3>Geplante Schließzeiten</h3><div>${now.length ? now.map(row) : h`<p class="mut">Keine Schließzeiten eingetragen.</p>`}</div>${old.length > 0 && h`<details><summary>Vergangene (${old.length})</summary>${old.map(row)}</details>`}</section></div>`);
 };
 const findClosure = id => S.clo.closures.find(x => x.id === +id);
@@ -954,7 +956,7 @@ V.benutzer = async () => {
   page(h`<div class="set"><section><h3>Benutzer</h3><div style="padding-top:12px">${l.map(u => h`<div class="tr"><div><b>${tag(u)}</b><br><small class="mut">${u.email}<br>${ROLES[u.role]} · 2FA ${u.totp ? 'aktiv' : 'aus'}${u.must_change && ' · Startpasswort noch nicht geändert'}<br>Letzter Login: ${u.last_login ? stamp(u.last_login) : 'noch nicht erfasst'}</small></div><div class="row wrap">${u.id !== S.me.id && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="password">Neues Passwort</button>${u.totp && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="totp">2FA zurücksetzen</button>`}`}<div class="row" style="gap:0"><button class="ic blue" data-do="editUser" data-id="${u.id}" aria-label="${u.name} bearbeiten" title="Bearbeiten">${icon('edit')}</button>${u.id !== S.me.id && h`<button class="ic red" data-do="user" data-id="${u.id}" data-a="del" aria-label="${u.name} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}</div></section>
   <section class="col"><div><h3>Benutzer anlegen</h3><p class="mut">${ROLEINFO}</p></div><form class="col" data-form="user"><label>Name<input name="name" required maxlength="80"></label><label>E-Mail<input name="email" type="email" required></label><label>Rolle${roleIn('user')}</label><p class="err" role="alert"></p><div><button class="b p">Anlegen</button></div></form></section></div>`);
 };
-const ROLEINFO = 'Betrachter sehen alles im Kalender, auch Anfragen mit Kontaktdaten, ändern aber nichts. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
+const ROLEINFO = 'Betrachter sehen im Kalender nur, wie weit die Stände belegt sind, ohne Namen, Termine und Notizen. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
 const roleIn = now => h`<select name="role">${Object.entries(ROLES).map(([k, n]) => h`<option value="${k}" ${raw(k === now ? 'selected' : '')}>${n}</option>`)}</select>`;
 const START = 'Gib es persönlich weiter. Beim ersten Anmelden muss ein eigenes Passwort gewählt werden.';
 A.editUser = d => {
@@ -963,7 +965,7 @@ A.editUser = d => {
 };
 F.editUser = async f => {
   const d = formData(f), u = S.users.find(x => x.id === +f.dataset.id);
-  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} kann dann nichts mehr ändern. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
+  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} sieht dann nur noch, wie weit die Stände belegt sind. Verbundene Handys gleichen nicht mehr ab. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
   S.me = (await api('PUT', 'admin/users/' + u.id, d)).me; dlg.close(); await V.benutzer(); toast('Gespeichert');
 };
 F.user = async f => { const r = await api('POST', 'admin/users', formData(f)); await V.benutzer(); secret('Startpasswort', START, r.password); };
@@ -981,7 +983,7 @@ V.sync = async () => {
   <section class="col"><h3>Verbundene Geräte</h3><div>${d.devices.length ? d.devices.map(x => h`<div class="tr"><div><b>${x.name}</b><br><small class="mut">${x.last_used ? 'Zuletzt ' + stamp(x.last_used) : 'Noch nicht verwendet'}</small></div><button class="b o s d2" data-do="delDevice" data-id="${x.id}">Sperren</button></div>`) : h`<p class="mut">Noch keine Geräte.</p>`}</div></section>
   <section class="col"><h3>iPhone und iPad</h3><p>Öffne in den Einstellungen die Kalender-Accounts, füge einen Account hinzu und wähle „Andere“, dann „CalDAV-Account“. Trage diese Werte ein:</p>${creds()}</section>
   <section class="col"><h3>Android</h3><p>Installiere die App DAVx⁵, wähle „Mit URL und Benutzername anmelden“ und trage diese Werte ein. Danach erscheinen die Termine in deiner Kalender-App.</p>${creds()}</section>
-  <section class="col"><h3>${d.own_events && !looker() ? 'Datei exportieren und importieren' : 'Datei exportieren'}</h3><label>Stand<select id="icsStand">${d.stands.map(s => h`<option value="${s.id}">${s.name}</option>`)}</select></label><div class="row wrap"><button class="b o" data-do="icsOut">ICS exportieren</button>${d.own_events && !looker() && h`<button class="b o" data-do="icsIn">ICS importieren</button>`}<input type="file" id="icsFile" accept=".ics,text/calendar" hidden></div></section></div>`);
+  <section class="col"><h3>${d.own_events ? 'Datei exportieren und importieren' : 'Datei exportieren'}</h3><label>Stand<select id="icsStand">${d.stands.map(s => h`<option value="${s.id}">${s.name}</option>`)}</select></label><div class="row wrap"><button class="b o" data-do="icsOut">ICS exportieren</button>${d.own_events && h`<button class="b o" data-do="icsIn">ICS importieren</button>`}<input type="file" id="icsFile" accept=".ics,text/calendar" hidden></div></section></div>`);
   $('#icsFile').onchange = e => guarded(async () => { const r = await api('POST', `stands/${$('#icsStand').value}/ics`, e.target.files[0]); e.target.value = ''; toast(`${r.done} Termine übernommen${r.skipped ? `, ${r.skipped} übersprungen` : ''}`); }, null, []);
 };
 const creds = () => h`<div>${kv('Server', S.dev.url)}${kv('Benutzer', S.me.email)}${kv('Passwort', 'Gerätepasswort')}</div>`;
@@ -1001,8 +1003,8 @@ V.dienste = async () => {
   };
   const list = (l, open) => { let last = ''; return l.map(([x, i]) => { const top = x.date !== last && h`<h4>${short(x.date)}${x.date === d.today && ' (heute)'}</h4>`; last = x.date; return h`${top}${row(x, i, open)}`; }); };
   const part = (all, open, none) => { const l = all.map((x, i) => [x, i]), n = 20; return !l.length ? h`<p class="mut">${none}</p>` : h`<div>${list(l.slice(0, n), open)}</div>${l.length > n && h`<details><summary>Weitere anzeigen (${l.length - n})</summary>${list(l.slice(n), open)}</details>`}`; };
-  page(h`<div class="set">${!looker() && h`<section class="col"><div><h3>Meine Dienste</h3><p class="mut">Hier bist du verantwortlich. Ein Tipp öffnet den Tag.</p></div>${part(d.mine, false, 'Du hast zurzeit keine Dienste.')}</section>`}
-  <section class="col"><div><h3>Offene Dienste</h3><p class="mut">Für diese Tage in den nächsten 8 Wochen ist noch niemand eingetragen.</p></div>${part(d.open, !looker(), 'Alle Dienste sind besetzt.')}</section></div>`);
+  page(h`<div class="set"><section class="col"><div><h3>Meine Dienste</h3><p class="mut">Hier bist du verantwortlich. Ein Tipp öffnet den Tag.</p></div>${part(d.mine, false, 'Du hast zurzeit keine Dienste.')}</section>
+  <section class="col"><div><h3>Offene Dienste</h3><p class="mut">Für diese Tage in den nächsten 8 Wochen ist noch niemand eingetragen.</p></div>${part(d.open, true, 'Alle Dienste sind besetzt.')}</section></div>`);
 };
 A.goDay = d => { S.jump = S.day = d.d; S.month = d.d.slice(0, 7); S.stand = S.stand === null ? null : 'all'; location.hash = 'kalender'; };
 A.take = async d => {

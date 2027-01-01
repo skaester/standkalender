@@ -89,15 +89,16 @@ def test_protection(client):
         c.principal().calendars()
 
 
-def test_viewer_reads_only(client):
+def test_viewer_has_no_access(client):
     a, c, _ = client
-    a.api("POST", "events", ev(monday(), title="Nur lesen"))
+    a.api("POST", "events", ev(monday(), title="Intern", note="Geheim"))
     cal = c.principal().calendars()[0]
-    db.run("UPDATE users SET role='viewer'")
     e = cal.events()[0]
-    assert "Nur lesen" in e.data
-    e.data = e.data.replace("Nur lesen", "Geändert")
-    for bad in (e.save, e.delete):
+    db.run("UPDATE users SET role='viewer'")
+    e.data = e.data.replace("Intern", "Geändert")
+    for bad in (cal.events, e.load, e.save, e.delete):
         with pytest.raises(Exception):
             bad()
-    assert [x["title"] for x in db.all("SELECT title FROM events")] == ["Nur lesen"]
+    assert [x["title"] for x in db.all("SELECT title FROM events")] == ["Intern"]
+    db.run("UPDATE users SET role='user'")
+    assert len(cal.events()) == 1
