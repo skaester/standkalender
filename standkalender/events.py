@@ -259,8 +259,8 @@ def days(stand_ids, first, count):
     shut = closures(grid[0], grid[-1])
     feast = holidays.between(grid[0], grid[-1]) if db.get("holiday_close") else {}
     # Haben alle Benutzer "Keine Zeit" eingetragen, kann niemand den Stand betreuen.
-    alone = {r["date"] for r in db.all("SELECT date FROM absences WHERE date>=? AND date<=? GROUP BY date "
-                                       "HAVING count(*)=(SELECT count(*) FROM users)", grid[0].isoformat(), grid[-1].isoformat())}
+    alone = {r["date"] for r in db.all("SELECT date FROM absences JOIN users u ON u.id=user_id AND u.role<>'viewer' WHERE date>=? AND date<=? "
+                                       "GROUP BY date HAVING count(*)=(SELECT count(*) FROM users WHERE role<>'viewer')", grid[0].isoformat(), grid[-1].isoformat())}
     out = {}
     for sid in stand_ids:
         out[sid] = {}

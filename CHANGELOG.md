@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.29.0
+- Neue Rolle „Betrachter“: sieht Kalender, Dienste, Anfragen mit Kontaktdaten und Urlaub, kann aber nichts ändern, auch nicht über verbundene Handys
+- Die Rolle wird beim Anlegen oder über den Stift in der Benutzerliste gewählt
+
 ## 1.28.0
 - „System“, „Stände“ und die Erinnerungen unter „Mein Konto“ speichern jede Änderung sofort, die Speichern-Knöpfe entfallen
 - Nur das Backup-Passwort wird weiter mit einem eigenen Knopf festgelegt

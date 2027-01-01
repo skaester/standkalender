@@ -171,7 +171,8 @@ def fetch(table, rid):
 
 
 def need(role="user", fresh=False):
-    """Verlangt eine Anmeldung. fresh=True erlaubt auch Konten, die ihr Startpasswort noch ändern müssen."""
+    """Verlangt eine Anmeldung. fresh=True erlaubt auch Konten, die ihr Startpasswort noch ändern müssen.
+    Betrachter dürfen nur lesen. Alles Schreibende ist ihnen verwehrt, außer es ist mit role="any" ausdrücklich erlaubt."""
     def deco(fn):
         @functools.wraps(fn)
         def inner(*a, **k):
@@ -184,6 +185,8 @@ def need(role="user", fresh=False):
                 raise Err("Bitte zuerst das Passwort ändern.", 403)
             if role == "admin" and u["role"] != "admin":
                 raise Err("Dafür fehlen dir die Rechte.", 403)
+            if role == "user" and u["role"] == "viewer" and request.method not in ("GET", "HEAD"):
+                raise Err("Mit deinem Konto kannst du alles ansehen, aber nichts ändern.", 403)
             g.user = u
             return fn(*a, **k)
         return inner
@@ -249,7 +252,7 @@ PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d
 
 def team():
     """Alle Benutzer mit Farbe. Wer noch keine hat, bekommt die erste freie."""
-    rows = db.all("SELECT id, name, color FROM users ORDER BY id")
+    rows = db.all("SELECT id, name, color, role FROM users ORDER BY id")
     for u in rows:
         if not u["color"]:
             used = {x["color"] for x in rows}
@@ -521,13 +524,17 @@ def notify_new(r, info, subject):
     """Alle eingetragenen Empfänger bekommen persönliche Knöpfe zum Entscheiden."""
     for rcpt in db.get("notify"):
         text, html = f"Es gibt eine neue Terminanfrage.\n\n{info}\n\n", ""
-        if not BASE_URL:
+        if not BASE_URL or is_viewer(rcpt):  # Betrachter werden informiert, entscheiden aber nicht
             text += "Details stehen im internen Bereich.\n"
         else:
             link = f"{BASE_URL}/anfrage#{decision_token(r, rcpt)}"
             text += f"Bestätigen oder ablehnen: {link}\n\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
             html = request_mail(info, link)
         jobs.queue(rcpt, subject, text, html)
+
+
+def is_viewer(mail):
+    return bool(db.one("SELECT 1 FROM users WHERE lower(email)=? AND role='viewer'", mail.lower()))
 
 
 def request_mail(info, link):
@@ -567,7 +574,7 @@ def by_token(token):
     except (BadData, ValueError, TypeError):
         raise gone from None
     r = db.one("SELECT r.*, s.name stand FROM requests r JOIN stands s ON s.id=r.stand_id WHERE r.id=?", rid)
-    if not r or fingerprint(r) != mark or rcpt not in db.get("notify"):
+    if not r or fingerprint(r) != mark or rcpt not in db.get("notify") or is_viewer(rcpt):
         raise gone
     if r["end"] < events.now().strftime(events.FMT):
         raise Err("Dieser Termin liegt in der Vergangenheit.")
@@ -773,7 +780,7 @@ def set_remind():
 
 
 @app.post("/api/me/password")
-@need(fresh=True)
+@need("any", fresh=True)
 def set_password():
     d = body()
     confirm_password(d.get("old"))
@@ -789,7 +796,7 @@ def set_password():
 
 
 @app.post("/api/me/totp/start")
-@need()
+@need("any")
 def totp_start():
     if g.user["totp_on"]:
         raise Err("2FA ist bereits aktiv.")
@@ -801,7 +808,7 @@ def totp_start():
 
 
 @app.post("/api/me/totp/confirm")
-@need()
+@need("any")
 def totp_confirm():
     key = f"totp:{g.user['id']}"
     if throttle.blocked(key, 6):
@@ -817,7 +824,7 @@ def totp_confirm():
 
 
 @app.post("/api/me/totp/off")
-@need()
+@need("any")
 def totp_off():
     confirm_password(body().get("password"))
     db.run("UPDATE users SET totp_on=0, totp_secret=NULL, recovery='[]' WHERE id=?", g.user["id"])
@@ -1075,7 +1082,7 @@ def set_absence():
     if uid != g.user["id"]:
         if g.user["role"] != "admin":
             raise Err("Das dürfen nur Administratoren für andere eintragen.", 403)
-        fetch("users", uid)
+        person(uid)
     first = date(d.get("date"))
     last = date(d.get("until")) if d.get("until") else first
     if not 0 <= (last - first).days <= 366:
@@ -1115,13 +1122,15 @@ def clash(sid, start, end, force, skip=None, warn=""):
             {k: e[k] for k in ("title", "start", "end")} for e in found[:5]])
 
 
-def person(uid):
-    """Prüft die Angabe zur verantwortlichen Person, None heißt niemand."""
+def person(uid, now=None):
+    """Prüft die Angabe zur verantwortlichen Person, None heißt niemand. Betrachter gehen nur, wenn sie schon eingetragen sind (now)."""
     if uid is None:
         return None
     if type(uid) is not int:
         raise Err("Benutzer nicht gefunden.", 404)
-    return fetch("users", uid)["id"]
+    if fetch("users", uid)["role"] == "viewer" and uid != now:
+        raise Err("Betrachter können nicht eingetragen werden.")
+    return uid
 
 
 def no_time(uid, spans):
@@ -1184,7 +1193,7 @@ def edit_event(eid):
     start, end = span(d)
     title, note = text(d, "title", "Titel"), split_link(text(d, "note", "Notiz", 2000, need=False))[0]
     with db.tx():
-        resp = person(d["resp"]) if "resp" in d else e["resp"]
+        resp = person(d["resp"], e["resp"]) if "resp" in d else e["resp"]
         moved = (resp, start.date(), end.date()) != (e["resp"], *(dt.date.fromisoformat(e[k][:10]) for k in ("start", "end")))
         warn = no_time(resp, [(start, end)]) if moved else ""
         if not e["signup"]:
@@ -1210,7 +1219,7 @@ def edit_event(eid):
 def event_resp(eid):
     """Verantwortliche Person allein ändern, für Serien und ganztägige Termine."""
     d, e = body(), fetch("events", eid)
-    resp = person(d.get("resp"))
+    resp = person(d.get("resp"), e["resp"])
     warn = no_time(resp, coming(e) if resp else [])
     if warn and d.get("force") is not True:
         raise Err(warn, 409, conflicts=[])
@@ -1431,7 +1440,7 @@ def devices():
 
 
 @app.post("/api/devices")
-@need()
+@need("any")
 def add_device():
     from .dav import device_hash
     name, pw = text(body(), "name", "Gerätename", 60), new_password()
@@ -1441,7 +1450,7 @@ def add_device():
 
 
 @app.delete("/api/devices/<int:did>")
-@need()
+@need("any")
 def del_device(did):
     db.run("DELETE FROM devices WHERE id=? AND user_id=?", did, g.user["id"])
     return ok()
@@ -1523,15 +1532,21 @@ def users():
     return ok(users=[me(u) | {"last_login": u["last_login"], "color": colors[u["id"]]} for u in db.all("SELECT * FROM users ORDER BY name")])
 
 
+def role_arg(d):
+    if d.get("role") not in ("viewer", "user", "admin"):
+        raise Err("Unbekannte Rolle.")
+    return d["role"]
+
+
 @app.post("/api/admin/users")
 @need("admin")
 def add_user():
     d = body()
+    role = role_arg(d)
     mail, name, pw = email(d.get("email")), text(d, "name", "Name", 80), new_password()
     if db.one("SELECT 1 FROM users WHERE email=?", mail):
         raise Err("Diese E-Mail-Adresse gibt es schon.")
-    db.run("INSERT INTO users(email,name,password,role,must_change) VALUES(?,?,?,?,1)", mail, name, PH.hash(pw),
-           "admin" if d.get("role") == "admin" else "user")
+    db.run("INSERT INTO users(email,name,password,role,must_change) VALUES(?,?,?,?,1)", mail, name, PH.hash(pw), role)
     return ok(password=pw)
 
 
@@ -1543,8 +1558,22 @@ def edit_user(uid):
     name, c = text(d, "name", "Name", 80), d.get("color")
     if not isinstance(c, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
         raise Err("Ungültige Farbe.")
-    db.run("UPDATE users SET name=?, color=? WHERE id=?", name, c.lower(), uid)
+    with db.tx():
+        db.run("UPDATE users SET name=?, color=? WHERE id=?", name, c.lower(), uid)
+        if "role" in d and role_arg(d) != fetch("users", uid)["role"]:
+            other(uid)
+            db.run("UPDATE users SET role=? WHERE id=?", d["role"], uid)
+            if d["role"] == "viewer":
+                step_back(uid)
     return ok(me=me(db.one("SELECT * FROM users WHERE id=?", g.user["id"])))
+
+
+def step_back(uid):
+    """Betrachter haben keine Dienste. Was ab heute eingetragen ist, wird wieder frei, Vergangenes bleibt stehen."""
+    today = events.now().date().isoformat()
+    db.run("DELETE FROM day_resp WHERE user_id=? AND date>=?", uid, today)
+    db.run("DELETE FROM absences WHERE user_id=? AND date>=?", uid, today)
+    db.run("UPDATE events SET resp=NULL WHERE resp=? AND (recurring=1 OR end>=?)", uid, today)
 
 
 def other(uid):
@@ -1563,8 +1592,6 @@ def user_action(uid, action):
         return ok(password=pw)
     if action == "totp":
         db.run("UPDATE users SET totp_on=0, totp_secret=NULL, recovery='[]', version=version+1 WHERE id=?", uid)
-    elif action == "role":
-        db.run("UPDATE users SET role=CASE role WHEN 'admin' THEN 'user' ELSE 'admin' END WHERE id=?", uid)
     else:
         raise Err("Nicht gefunden.", 404)
     return ok()

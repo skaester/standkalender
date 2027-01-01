@@ -2,6 +2,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -789,7 +790,7 @@ def test_user_colors_and_event_owner():
     cal = lambda: a.api("GET", f"calendar?month={day:%Y-%m}")
     assert {(e["title"], e["by_user"], e["by_name"]) for e in cal()["events"]} == {
         ("Geheim", 2, ""), ("Max Muster", 1, ""), ("Max Muster", None, "extra@example.org")}
-    assert next(u for u in cal()["users"] if u["id"] == 2) == {"id": 2, "name": "Zoe Zwei", "color": "#abcdef"}
+    assert next(u for u in cal()["users"] if u["id"] == 2) == {"id": 2, "name": "Zoe Zwei", "color": "#abcdef", "role": "user"}
     a.api("PUT", "events/1", ev(day, title="Neu"))  # Ändern wechselt die zuständige Person nicht
     assert db.one("SELECT by_user FROM events WHERE id=1")["by_user"] == 2
     a.api("DELETE", "admin/users/2")
@@ -1335,3 +1336,59 @@ def test_app_manifest_and_icon():
     db.put("logo_light", {"type": "image/png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\nkaputt").decode()})
     web.icon_png.cache_clear()
     assert look("/app-icon/192.png").size == (192, 192) and c.open("/app-icon/99.png").status_code == 404
+
+
+def test_viewer():
+    a, day = user(), monday()
+    b, c = user("b@example.org", "user"), user("v@example.org", "user")
+    x = {"date": str(day), "on": True}
+    a.api("POST", "events", ev(day, title="Training", resp=3, note="Schlüssel"))
+    a.api("PUT", "duty", {"date": str(day), "user": 3, "stands": [1]})
+    c.api("PUT", "absence", x)
+    edit = {"name": "V", "color": "#112233"}
+    a.api("PUT", "admin/users/3", edit | {"role": "chef"}, 400)
+    a.api("PUT", "admin/users/1", edit | {"role": "viewer"}, 400)  # nicht das eigene Konto
+    b.api("PUT", "admin/users/3", edit | {"role": "viewer"}, 403)
+    a.api("PUT", "admin/users/3", edit | {"role": "viewer"})
+    assert db.one("SELECT resp FROM events")["resp"] is None and not db.all("SELECT * FROM day_resp") and not db.all("SELECT * FROM absences")
+    C().api("POST", "public/requests", req(day))
+    # lesen: alles außer der Verwaltung
+    cal = c.api("GET", f"calendar?month={day:%Y-%m}")
+    assert cal["events"][0]["title"] == "Training" and c.api("GET", "requests")["requests"][0]["email"]
+    for url in ("closures", "duties", "devices", "me", "stands/1/ics"):
+        assert c.get("/api/" + url).status_code == 200
+    c.api("GET", "admin/users", code=403)
+    # schreiben: nichts. Alle schreibenden Adressen prüfen, auch künftige.
+    allowed = {"/api/me/password", "/api/me/totp/start", "/api/me/totp/confirm", "/api/me/totp/off", "/api/devices", "/api/devices/<int:did>"}
+    seen = 0
+    for r in web.app.url_map.iter_rules():
+        for m in r.methods & {"POST", "PUT", "DELETE"}:
+            if r.rule in allowed or r.rule.startswith(("/api/public", "/api/login", "/api/logout", "/api/decision", "/api/cancel")):
+                continue
+            url = re.sub(r"<int:\w+>", "1", r.rule).replace("<action>", "confirm").replace("<any(light, dark):mode>", "light").replace("<name>", "x")[5:]
+            c.api(m, url, {}, 403)
+            seen += 1
+    assert seen > 25
+    c.api("POST", "devices", {"name": "Handy"})
+    # nicht einteilbar und nicht mitgezählt, wenn alle keine Zeit haben
+    a.api("PUT", "duty", {"date": str(day), "user": 3, "stands": [1]}, 400)
+    a.api("POST", "events", ev(day, resp=3), 400)
+    a.api("PUT", "absence", x | {"user": 3}, 400)
+    a.api("PUT", "absence", x)
+    b.api("PUT", "absence", x)
+    assert pub(day) == "full"
+
+
+def test_viewer_gets_no_buttons(monkeypatch):
+    user()
+    user("v@example.org", "viewer")
+    monkeypatch.setattr(web, "BASE_URL", "https://x.example")
+    db.put("smtp", db.get("smtp") | {"host": "h", "sender": "s@example.org"})
+    db.put("notify", ["admin@example.org", "v@example.org"])
+    C().api("POST", "public/requests", req(monday()))
+    mails = {m["rcpt"]: m["body"] for m in db.all("SELECT * FROM outbox")}
+    assert "/anfrage#" in mails["admin@example.org"] and "/anfrage#" not in mails["v@example.org"]
+    r = db.one("SELECT * FROM requests")
+    with web.app.app_context():
+        token = web.decision_token(r, "v@example.org")
+    C().api("POST", "decision/confirm", {"token": token}, 404)

@@ -87,3 +87,17 @@ def test_protection(client):
     a.api("DELETE", "devices/1")
     with pytest.raises(Exception):
         c.principal().calendars()
+
+
+def test_viewer_reads_only(client):
+    a, c, _ = client
+    a.api("POST", "events", ev(monday(), title="Nur lesen"))
+    cal = c.principal().calendars()[0]
+    db.run("UPDATE users SET role='viewer'")
+    e = cal.events()[0]
+    assert "Nur lesen" in e.data
+    e.data = e.data.replace("Nur lesen", "Geändert")
+    for bad in (e.save, e.delete):
+        with pytest.raises(Exception):
+            bad()
+    assert [x["title"] for x in db.all("SELECT title FROM events")] == ["Nur lesen"]
