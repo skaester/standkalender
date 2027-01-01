@@ -75,7 +75,7 @@ def describe(e, stand, left):
     count, note = events.people(e["persons"]), events.split_link(e["note"])[0].strip()
     soon = SOON.get(left, f"In {left} Tagen")
     lines = [f"{soon}: {day(start)}, {at}", "Anmeldung eines Gastes" if e["external"] else e["title"], stand, count,
-             note and note != count and f"Notiz: {note}"]
+             note and note != count and f"Beschreibung: {note}"]
     return "\n".join(x for x in lines if x)
 
 
@@ -124,7 +124,7 @@ def reminders():
             found.setdefault(uid, []).append((day, "\n".join(t for t in (
                 f"{SOON.get(left, f'In {left} Tagen')}: {events.WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}, Schießzeit {opens:%H:%M} bis {closes:%H:%M} Uhr",
                 f"{stands[sid]}, verantwortlich für den Stand",
-                x["cap"] and f"Belegung: {x['used']} von {x['cap']} Personen", note and f"Notiz: {note['note']}") if t)))
+                x["cap"] and f"Belegung: {x['used']} von {x['cap']} Personen", note and f"Beschreibung: {note['note']}") if t)))
         for e in events.between(list(stands), begin, begin + dt.timedelta(days=8)):
             u, day = users.get(e["resp"]) or users.get(duty.get((e["stand_id"], e["start"][:10]))), e["start"][:10]
             left = (dt.date.fromisoformat(day) - today).days

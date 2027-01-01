@@ -123,7 +123,7 @@ class Rights(BaseRights):
         if not user or (parts and parts[0] != user):
             return ""
         if db.one("SELECT 1 FROM users WHERE email=? AND role='viewer'", user):
-            return ""  # Betrachter verbinden keine Handys, die Termine enthalten Notizen
+            return ""  # Betrachter verbinden keine Handys, die Termine enthalten Beschreibungen
         return "R" if len(parts) < 2 else "rw" if len(parts) == 2 else ""
 
 

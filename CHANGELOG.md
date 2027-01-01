@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.32.1
+- Auch in den Erinnerungen per E-Mail heißt es jetzt „Beschreibung“
+
 ## 1.32.0
 - Kalender am Computer: je geöffnetem Stand eine eigene Zeile mit der verantwortlichen Person vor dem Status. Passt der Name nicht, bleibt die farbige Figur
 - Der schmale Balken für einen ausgebuchten Stand entfällt dort, der Stand zeigt stattdessen seinen Status
