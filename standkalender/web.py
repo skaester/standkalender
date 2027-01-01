@@ -409,7 +409,8 @@ def guest_training():
 def public_config():
     today, booking = events.now().date(), db.get("guest_booking")
     guests = bool(booking or guest_training())
-    return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [], today=today.isoformat(),
+    return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [],
+              hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
               first=first_day().isoformat(), colors=db.get("colors"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
@@ -1491,7 +1492,7 @@ def del_device(did):
 def admin_stands():
     return ok(stands=db.all("SELECT s.*, (SELECT count(*) FROM events e WHERE e.stand_id=s.id) events "
                             "FROM stands s ORDER BY position, id"),
-              **{k: db.get(k) for k in ("org", "hours", "max_days", *events.TRAINING)})
+              **{k: db.get(k) for k in ("org", "hours", "hours_name", "max_days", *events.TRAINING)})
 
 
 @app.put("/api/admin/stands")
@@ -1543,6 +1544,8 @@ def save_booking():
         new["max_days"] = number(d, "max_days", 1, 1095, "Tage im Voraus")
     if "hours" in d:
         new["hours"] = week_arg(d["hours"])
+    if "hours_name" in d:
+        new["hours_name"] = text(d, "hours_name", "Name für Gäste", 40, need=False)
     with db.tx():
         for k, v in new.items():
             db.put(k, v)

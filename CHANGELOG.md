@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.35.0
+- Gäste sehen unter dem Kalender auch die Zeiten der buchbaren Wochentage mit den Ständen. Den Namen dafür legst du unter „Stände → Buchbare Wochentage“ fest
+
 ## 1.34.1
 - Farben und Texte: Der ursprüngliche Text steht nur noch grau im Feld, nicht mehr zusätzlich darüber
 

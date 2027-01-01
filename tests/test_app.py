@@ -1477,4 +1477,10 @@ def test_training_days():
     # Name und Zeitraum lassen sich einzeln speichern.
     hours = db.get("hours")
     a.api("PUT", "admin/booking", {"org": "Neu", "max_days": 50})
+    # Name der buchbaren Wochentage: öffentlich nur, solange Gäste buchen dürfen.
+    a.api("PUT", "admin/booking", {"hours_name": "x" * 41}, 400)
+    a.api("PUT", "admin/booking", {"hours_name": " Anfängertraining "})
+    assert a.api("GET", "admin/stands")["hours_name"] == "Anfängertraining" and C().api("GET", "public/config")["hours_name"] == ""
+    a.api("PUT", "admin/guest-booking", {"on": True})
+    assert C().api("GET", "public/config")["hours_name"] == "Anfängertraining"
     assert db.get("org") == "Neu" and db.get("hours") == hours
