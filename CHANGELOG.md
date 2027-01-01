@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.37.1
+- Interner Kalender: Die Rahmen der Trainingstage und des ausgewählten Tages haben runde Ecken
+- Der Inhalt der Tage hält Abstand zum Rahmen, auch wenn du ihn breiter einstellst
+- Das Feld mit dem Training unter dem Datum ist immer gefüllt, auch bei „Nur Rand“
+- Der ausgewählte Tag ist auch an Trainingstagen mit breitem Rand zu erkennen
+
 ## 1.37.0
 - Farben im Kalender: Für jeden Status und beide Trainingstage lässt sich „Nur Rand“ wählen. Der Inhalt bleibt dann leer, die Stärke des Rands ist einstellbar
 - Die Stärke des Urlaubsbalkens lässt sich getrennt davon einstellen

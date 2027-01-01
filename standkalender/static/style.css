@@ -64,7 +64,7 @@ a{color:var(--teal)}[disabled]{cursor:default}.b[disabled]{opacity:.5}
 .g .m{margin-top:auto;font-size:13px;color:var(--mut);align-self:stretch}
 .g .m u{display:block;height:5px;border-radius:3px;background:var(--soft);margin-top:3px;overflow:hidden;text-decoration:none}.g .m u u{margin:0;background:var(--teal)}
 .st.free{background:var(--free);color:var(--free-t)}.st.partial{background:var(--part);color:var(--part-t)}.st.full{background:var(--full);color:var(--full-t)}.st.closed{background:var(--cl,transparent);color:var(--cl-t,var(--ink));box-shadow:inset 0 0 0 1px var(--line)}
-.g.today b{color:var(--ring)}.g.sel{box-shadow:inset 0 0 0 3px var(--teal)}.g.out{opacity:.45}
+.g.today b{color:var(--ring)}.g.sel::after{content:"";position:absolute;inset:1px;border:3px solid var(--teal);border-radius:var(--gr);pointer-events:none}.g.out{opacity:.45}
 .ev{width:100%;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;display:grid;grid-template-columns:62px 5px 1fr;gap:12px;padding:12px 0;overflow-wrap:anywhere}
 .ev i{border-radius:3px;background:var(--teal)}
 .stand{border-top:3px solid var(--ink);padding-top:12px;display:grid;gap:10px}
@@ -195,11 +195,18 @@ body:has(dialog[open]) #tip{display:none}
 .o-closed .st.closed,.o-closed .lns .closed{background:none;color:var(--ink);box-shadow:inset 0 0 0 min(var(--ow),2px) var(--cl,transparent),inset 0 0 0 1px var(--line)}.o-closed .d.closed i{background:none;border:var(--ow) solid var(--cl,transparent)}.o-closed .d.closed:not(.s) i{border-left-width:0}.o-closed .d.closed:not(.e) i{border-right-width:0}.o-closed .leg [data-k=closed]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
 .vac,.leg .vl:not(.ml){height:var(--vh,5px)}.g:has(>.vac){padding-top:max(8px,calc(var(--vh,5px) + 4px))}@media(max-width:760px){.cal .vac{bottom:min(5px,calc(11px - 1.4*var(--vh,5px)))}}
 .o-closed .d.closed:not(.past,.trd){color:var(--mut)}
-.o-training .k-tr{background:none;--kt:var(--ink)}.o-training .leg [data-k=training]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
-.o-youth .k-yt{background:none;--kt:var(--ink)}.o-youth .leg [data-k=youth]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
-.trd,.trl{position:relative}:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both)::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:var(--ow);background:var(--k);pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.o-training .k-tr:not(.trl){background:none;--kt:var(--ink)}.o-training .leg [data-k=training]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
+.o-youth .k-yt:not(.trl){background:none;--kt:var(--ink)}.o-youth .leg [data-k=youth]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
+.trd{position:relative}.trd:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both)::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:var(--ow);background:var(--k);pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 .o-training .both{background:linear-gradient(90deg,transparent 50%,var(--yt) 50%);--kt:var(--ink)}.o-youth .both{background:linear-gradient(90deg,var(--tr) 50%,transparent 50%)}.o-training.o-youth .both{background:none}
 /* Im Trainingsrahmen bekommt jeder Tag seinen eigenen, etwas kleineren Statuskreis. */
 .d:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both){--in:calc(var(--c) - 2*var(--ow) - 6px)}
 .d:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both) i{inset:calc(50% - var(--in)/2)!important;border-radius:50%!important;border-width:var(--ow)!important}
 .d:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both) span{width:var(--in);height:var(--in);margin:calc(50% - var(--in)/2) auto;margin-block:calc((var(--c) - var(--in))/2)}
+/* Rahmen im internen Kalender mit runden Ecken. Ist nur eine Hälfte gefüllt, bleibt der Rahmen eckig wie die Füllung. */
+.g{--gr:12px}.g.trd::before{inset:1px;border-radius:var(--gr)}:is(.o-training:not(.o-youth),.o-youth:not(.o-training)) .g.both::before{inset:0;border-radius:0}
+@media(max-width:760px){.g{--gr:9px}}
+/* Der Inhalt hält rundum Abstand zum Rahmen und rückt nach innen, wenn dieser breiter wird. */
+@media(min-width:761px) and (max-width:1500px){.grid .g,.grid.kw .g{padding-inline:6px}}
+.grid .g:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both){--pi:calc(var(--ow) + 5px);padding:max(8px,var(--pi)) var(--pi)}.grid .g:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both):has(>.vac){padding-top:calc(max(var(--ow),var(--vh,5px)) + 5px)}
+@media(max-width:760px){.grid .g:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both){--pi:calc(var(--ow) + 3px)}.grid .g:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both) .hd{flex-wrap:wrap}.grid .g:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both) .aw{margin-left:auto}}
