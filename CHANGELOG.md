@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.29.2
+- Betrachter sehen im Kalender wieder, wer einen Stand belegt hat und wer verantwortlich ist. Notizen, Anfragen und Kontaktdaten bleiben gesperrt
+
 ## 1.29.1
 - Betrachter sehen nur noch im Kalender, wie weit die Stände belegt sind: Status, Plätze, Schießzeit und Schließzeiten
 - Namen, Termine, Notizen, Dienste, Anfragen, E-Mails und die Synchronisation sind für sie gesperrt

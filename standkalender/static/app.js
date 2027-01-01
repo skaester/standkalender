@@ -426,7 +426,7 @@ F.password = async f => { const first = S.me.must_change; S.me = (await api('POS
 const VIEWS = { kalender: ['Kalender', 'cal'], dienste: ['Dienste', 'duty', 2], anfragen: ['Anfragen', 'in', 2], urlaub: ['Urlaub', 'off', 2], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync', 2], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
 const V = {};
 const ROLES = { viewer: 'Betrachter', user: 'Benutzer', admin: 'Administrator' };
-/* Betrachter sehen nur, wie weit die Stände belegt sind. Durchgesetzt wird das auf dem Server. */
+/* Betrachter sehen nur den Kalender: Belegung, Termine und Verantwortliche, keine Notizen. Durchgesetzt wird das auf dem Server. */
 const looker = () => S.me.role === 'viewer';
 /* VIEWS, dritter Wert: 1 = nur Administratoren, 2 = nicht für Betrachter */
 const mayOpen = k => { const n = VIEWS[k][2]; return !n || (n === 1 ? S.me.role === 'admin' : !looker()); };
@@ -638,7 +638,7 @@ function dayInfo() {
     const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
     return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
-    ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${!looker() && dayEvents(x, evs, ups)}</section>`;
+    ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}${!looker() && h`<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`}`;
 }
 const busyHint = (u, d) => u && runOn(u.id, d) && h`<small class="err">${u.name} hat an diesem Tag keine Zeit</small>`;
@@ -956,7 +956,7 @@ V.benutzer = async () => {
   page(h`<div class="set"><section><h3>Benutzer</h3><div style="padding-top:12px">${l.map(u => h`<div class="tr"><div><b>${tag(u)}</b><br><small class="mut">${u.email}<br>${ROLES[u.role]} · 2FA ${u.totp ? 'aktiv' : 'aus'}${u.must_change && ' · Startpasswort noch nicht geändert'}<br>Letzter Login: ${u.last_login ? stamp(u.last_login) : 'noch nicht erfasst'}</small></div><div class="row wrap">${u.id !== S.me.id && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="password">Neues Passwort</button>${u.totp && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="totp">2FA zurücksetzen</button>`}`}<div class="row" style="gap:0"><button class="ic blue" data-do="editUser" data-id="${u.id}" aria-label="${u.name} bearbeiten" title="Bearbeiten">${icon('edit')}</button>${u.id !== S.me.id && h`<button class="ic red" data-do="user" data-id="${u.id}" data-a="del" aria-label="${u.name} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}</div></section>
   <section class="col"><div><h3>Benutzer anlegen</h3><p class="mut">${ROLEINFO}</p></div><form class="col" data-form="user"><label>Name<input name="name" required maxlength="80"></label><label>E-Mail<input name="email" type="email" required></label><label>Rolle${roleIn('user')}</label><p class="err" role="alert"></p><div><button class="b p">Anlegen</button></div></form></section></div>`);
 };
-const ROLEINFO = 'Betrachter sehen im Kalender nur, wie weit die Stände belegt sind, ohne Namen, Termine und Notizen. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
+const ROLEINFO = 'Betrachter sehen im Kalender, wie weit die Stände belegt sind, wer sie belegt hat und wer verantwortlich ist. Notizen und Kontaktdaten sehen sie nicht. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
 const roleIn = now => h`<select name="role">${Object.entries(ROLES).map(([k, n]) => h`<option value="${k}" ${raw(k === now ? 'selected' : '')}>${n}</option>`)}</select>`;
 const START = 'Gib es persönlich weiter. Beim ersten Anmelden muss ein eigenes Passwort gewählt werden.';
 A.editUser = d => {
@@ -965,7 +965,7 @@ A.editUser = d => {
 };
 F.editUser = async f => {
   const d = formData(f), u = S.users.find(x => x.id === +f.dataset.id);
-  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} sieht dann nur noch, wie weit die Stände belegt sind. Verbundene Handys gleichen nicht mehr ab. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
+  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} sieht dann nur noch den Kalender mit Belegung und Verantwortlichen, ohne Notizen. Verbundene Handys gleichen nicht mehr ab. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
   S.me = (await api('PUT', 'admin/users/' + u.id, d)).me; dlg.close(); await V.benutzer(); toast('Gespeichert');
 };
 F.user = async f => { const r = await api('POST', 'admin/users', formData(f)); await V.benutzer(); secret('Startpasswort', START, r.password); };

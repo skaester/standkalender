@@ -1356,13 +1356,17 @@ def test_viewer():
     a.api("PUT", "admin/users/3", edit | {"role": "viewer"})
     assert db.one("SELECT resp FROM events")["resp"] is None and not db.all("SELECT * FROM day_resp") and not db.all("SELECT * FROM absences")
     C().api("POST", "public/requests", req(day))
-    # Nur die Belegung, ohne Namen, Termine, Notizen und Anfragen
+    a.api("PUT", "duty", {"date": str(day), "user": 1, "stands": [1]})
+    # Belegung, Termine und Verantwortliche, aber keine Notizen, Anfragen, Abwesenheiten und Kontaktdaten
     cal = c.api("GET", f"calendar?month={day:%Y-%m}")
     info = cal["days"]["1"][str(day)]
     assert (info["status"], info["used"], info["cap"]) == ("partial", 4, 6)
-    assert not any(cal[k] for k in ("events", "users", "away", "duty", "notes", "requests", "open_requests"))
+    assert not any(cal[k] for k in ("away", "notes", "requests", "open_requests"))
+    e = cal["events"][0]
+    assert (e["title"], e["note"], e["persons"], e["by_user"]) == ("Training", "", 4, 1) and "request" not in e
+    assert cal["duty"] == [{"stand_id": 1, "date": str(day), "user_id": 1}] and len(cal["users"]) == 3
     text = json.dumps([cal, c.api("GET", "me")], ensure_ascii=False)
-    for word in ("Training", "Schlüssel", "Geheim", "Umbau", "@example.org", "0151"):
+    for word in ("Schlüssel", "Geheim", "Umbau", "@example.org", "0151"):
         assert word not in text.replace("v@example.org", "")
     # Alle anderen Adressen sind gesperrt, auch künftige.
     allowed = {"/api/me", "/api/calendar", "/api/me/password", "/api/me/totp/start", "/api/me/totp/confirm", "/api/me/totp/off"}

@@ -837,28 +837,27 @@ def calendar():
     begin, stop = (dt.datetime.combine(first + dt.timedelta(days=n), dt.time()) for n in (0, count))
     ids = [s["id"] for s in stands]
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
-    if g.user["role"] == "viewer":
-        return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=[], away=[], stands=stands,
-                  hours=db.get("hours"), days=load_only(ids, first, count), events=[], today=events.now().date().isoformat(), duty=[], notes=[],
-                  open_requests=0, requests=[])
     evs, asked = events.between(ids, begin, stop), request_ids(lo)
+    duty = [{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()]
+    if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Notizen, Anfragen und Abwesenheiten
+        return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[], stands=stands,
+                  hours=db.get("hours"), days=viewer_days(ids, first, count), events=[e | {"note": ""} for e in evs],
+                  today=events.now().date().isoformat(), duty=duty, notes=[], open_requests=0, requests=[])
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
     return ok(own_events=db.get("own_events"), holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
               hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
-              duty=[{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()],
+              duty=duty,
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", lo, stop.date().isoformat()))
 
 
-def load_only(ids, first, count):
-    """Belegung für Betrachter: Status und Zahlen, aber nicht, wodurch oder durch wen sie zustande kommen."""
+def viewer_days(ids, first, count):
+    """Tage für Betrachter: ohne interne Bezeichnungen von Schließzeiten und ohne Hinweis auf Abwesenheiten."""
     public = {c["title"] for c in db.all("SELECT title FROM closures WHERE public=1")}
-    return {sid: {d: {"status": x["status"], "auto": x["status"], "manual": None, "extra": 0, "real": x["used"], "used": x["used"], "cap": x["cap"],
-                      "events": 0, "groups": 0, "persons": 0, "holiday": x["holiday"], "nobody": False, "by": None,
-                      "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")}
+    return {sid: {d: x | {"nobody": False, "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")}
                   for d, x in days.items()} for sid, days in events.days(ids, first, count).items()}
 
 
