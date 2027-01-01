@@ -874,6 +874,7 @@ def test_migration_removes_views():
     db.put("views", ["week"])
     for col in ("view_pc", "view_phone"):
         db.run(f"ALTER TABLE users ADD COLUMN {col} TEXT NOT NULL DEFAULT 'month'")
+    db.run("ALTER TABLE users DROP COLUMN assign_mail")
     db.run("PRAGMA user_version=13")
     db.close()
     assert [r["name"] for r in db.all("PRAGMA table_info(users)")] == before
@@ -1139,6 +1140,7 @@ def test_reminder_series_and_migration(monkeypatch):
     db.run("DROP TABLE day_resp")
     db.run("ALTER TABLE events DROP COLUMN resp")
     db.run("ALTER TABLE users DROP COLUMN remind")
+    db.run("ALTER TABLE users DROP COLUMN assign_mail")
     db.run("PRAGMA user_version=10")
     db.close()
     assert db.one("SELECT resp FROM events")["resp"] == 1 and db.one("SELECT remind FROM users")["remind"] == "[1]"
@@ -1166,3 +1168,163 @@ def test_only_released_stands():
     assert info()["status"] == "closed" and info()["events"] == 1
     db.put("hours", full)
     assert info()["manual"] == "partial" and info()["used"] == 5
+
+
+def second(name="Mia"):
+    b = user("mia@example.org", "user")
+    db.run("UPDATE users SET name=? WHERE email='mia@example.org'", name)
+    return b, db.one("SELECT id FROM users WHERE email='mia@example.org'")["id"]
+
+
+def test_duties_mine_open_and_take():
+    a, day = user(), monday()
+    b, mia = second()
+    d = b.api("GET", "duties")
+    assert d["mine"] == [] and len(d["open"]) in (55, 56) and {x["event"] for x in d["open"]} == {None}
+    free = lambda c: [x for x in c.api("GET", "duties")["open"] if x["date"] == str(day)]
+    eid = a.api("POST", "events", ev(day, resp=None))["id"]
+    assert [[e["title"] for e in x["events"]] for x in free(b)] == [["Geheim"]]  # gehört zum offenen Stand, keine zweite Zeile
+    b.api("POST", "duties/take", {"stand": 1, "date": str(day)})
+    assert free(b) == [] and [(x["date"], x["event"], len(x["events"])) for x in b.api("GET", "duties")["mine"]] == [(str(day), None, 1)]
+    assert "Mia" in a.api("POST", "duties/take", {"stand": 1, "date": str(day)}, 409)["error"]
+    assert "conflicts" not in a.api("POST", "duties/take", {"event": eid}, 409)
+    assert db.all("SELECT user_id FROM day_resp") == [{"user_id": mia}]
+    # An geschlossenen Tagen erscheint nur der Termin ohne verantwortliche Person, eine Serie nur einmal.
+    a.api("PUT", "duty", {"date": str(day), "stands": [1], "user": None})
+    a.api("POST", "closures", {"first": str(day), "last": str(day + dt.timedelta(days=30)), "title": "Ferien", "public": False, "stands": None})
+    sid = a.api("POST", "events", ev(day, "14:00", "15:00", resp=None, title="Serie", repeat=1, until=str(day + dt.timedelta(days=14)), force=True))["id"]
+    assert [(x["title"], x["recurring"]) for x in b.api("GET", "duties")["open"] if x["event"]] == [("Geheim", False), ("Serie", True)]
+    db.run("INSERT INTO absences VALUES(?,?)", mia, str(day + dt.timedelta(days=7)))
+    assert "keine Zeit" in b.api("POST", "duties/take", {"event": sid}, 409)["error"]
+    b.api("POST", "duties/take", {"event": sid, "force": True})
+    assert [x["title"] for x in b.api("GET", "duties")["mine"]] == ["Serie"] * 3
+    C().api("GET", "duties", code=401)
+    b.api("POST", "duties/take", {"stand": 1, "date": "x"}, 400)
+    b.api("POST", "duties/take", {"event": True}, 400)
+
+
+def test_duty_far_ahead_and_past():
+    a, far = user(), events.now().date() + dt.timedelta(days=700)
+    for d in (far, events.now().date() - dt.timedelta(days=3)):
+        a.api("PUT", "duty", {"date": str(d), "stands": [1], "user": 1})
+    assert [x["date"] for x in a.api("GET", "duties")["mine"]] == [str(far)]
+
+
+def test_assignment_mail():
+    a, day = user(), monday()
+    b, mia = second()
+    db.run("UPDATE users SET name='Paula' WHERE id=1")
+    mails = lambda: [db.one("SELECT 1"), db.all("SELECT rcpt, subject, body FROM outbox"), db.run("DELETE FROM outbox")][1]
+    a.api("PUT", "duty", {"date": str(day), "stands": [1], "user": mia})
+    assert mails() == []  # ohne Mailserver
+    mail_setup()
+    a.api("PUT", "duty", {"date": str(day), "stands": [1], "user": mia})
+    assert mails() == []  # unverändert
+    db.run("INSERT INTO stands(name, position) VALUES('Stand 2', 2)")
+    a.api("PUT", "duty", {"date": str(day), "stands": [1, 2], "user": None})
+    a.api("PUT", "duty", {"date": str(day), "stands": [1, 2], "user": mia})
+    m, = mails()
+    assert m["rcpt"] == "mia@example.org" and "Paula hat dich" in m["body"] and f"{day:%d.%m.%Y}" in m["body"]
+    assert "Stand 1\nStand 2" in m["body"] and "09:00 bis 19:00" in m["body"]
+    eid = a.api("POST", "events", ev(day, resp=mia))["id"]
+    m, = mails()
+    assert "Geheim" in m["body"] and "10:00 bis 12:00" in m["body"]
+    a.api("PUT", f"events/{eid}", ev(day, "10:00", "13:00", resp=mia))
+    assert mails() == []
+    a.api("PUT", f"events/{eid}", ev(day, "10:00", "13:00", resp=1))
+    assert mails() == []  # sich selbst eingetragen
+    a.api("PUT", f"events/{eid}/resp", {"resp": mia})
+    assert len(mails()) == 1
+    a.api("POST", "events", ev(day, "14:00", "15:00", resp=mia, repeat=1, until=str(day + dt.timedelta(days=28))))
+    m, = mails()
+    assert "ganze Serie" in m["body"]
+    b.api("PUT", "me/assign-mail", {"on": False})
+    assert b.api("GET", "me")["me"]["assign_mail"] is False
+    a.api("POST", "events", ev(day, "16:00", "17:00", resp=mia))
+    past = events.now().date() - dt.timedelta(days=5)
+    b.api("PUT", "me/assign-mail", {"on": True})
+    a.api("POST", "events", ev(past, resp=mia))
+    a.api("PUT", "duty", {"date": str(past), "stands": [1], "user": mia})
+    assert mails() == []
+
+
+def test_holidays():
+    from standkalender import holidays
+    assert [str(holidays.easter(y)) for y in (2024, 2025, 2026, 2027, 2038)] == ["2024-03-31", "2025-04-20", "2026-04-05", "2027-03-28", "2038-04-25"]
+    assert holidays.year("SN", 2026)[dt.date(2026, 11, 18)] == "Buß- und Bettag" and holidays.year("NW", 2027)[dt.date(2027, 5, 27)] == "Fronleichnam"
+    assert len(holidays.year("NW", 2027)) == 11 and holidays.year("HE", 2008)[dt.date(2008, 5, 1)] == "Tag der Arbeit, Christi Himmelfahrt"
+    a = user()
+    b, _ = second()
+    y = events.now().year + (events.now().month > 11)
+    xmas = f"{y}-12-25"
+    get = lambda c, url: c.api("GET", url + f"month={y}-12")
+    assert get(a, "calendar?")["holidays"] == {} and get(C(), "public/month?stand=1&")["holidays"] == {}
+    b.api("PUT", "admin/holidays", {"state": "NW", "close": True}, 403)
+    a.api("PUT", "admin/holidays", {"state": "XX", "close": True}, 400)
+    a.api("PUT", "admin/holidays", {"state": "NW", "close": False})
+    assert get(a, "calendar?")["holidays"][xmas] == "1. Weihnachtstag" and pub(xmas) == "free"
+    assert set(get(C(), "public/month?stand=1&")["holidays"]) == {xmas, f"{y}-12-26"}
+    a.api("PUT", "admin/holidays", {"state": "NW", "close": True})
+    x = get(a, "calendar?")["days"]["1"][xmas]
+    assert pub(xmas) == "closed" and (x["closure"], x["holiday"]) == ("1. Weihnachtstag", True)
+    assert xmas not in get(C(), "public/month?stand=1&")["vacation"]
+    C().api("POST", "public/requests", req(xmas), 409)
+    a.api("PUT", "day", {"date": xmas, "stands": [1], "status": "free"})
+    assert pub(xmas) == "free"
+    a.api("PUT", "admin/holidays", {"state": "", "close": True})
+    assert db.get("holiday_close") is False
+
+
+def test_reset_calendar(monkeypatch):
+    a, day = user(), monday()
+    b, mia = second()
+    mail_setup()
+    C().api("POST", "public/requests", req(day))
+    a.api("POST", "events", ev(day, resp=mia))
+    a.api("PUT", "day", {"date": str(day), "stands": [1], "status": "full"})
+    a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "Schlüssel", "old": ""})
+    a.api("PUT", "duty", {"date": str(day), "stands": [1], "user": 1})
+    a.api("PUT", "absence", {"date": str(day), "on": True})
+    a.api("POST", "closures", {"first": str(day), "last": str(day), "title": "Ferien", "public": False, "stands": None})
+    tables = list(web.RESET)
+    full = lambda: [db.one(f"SELECT count(*) n FROM {t}")["n"] for t in tables]
+    assert full() == [1] * len(tables) == [x["count"] for x in a.api("GET", "admin/reset")["counts"]]
+    b.api("GET", "admin/reset", code=403)
+    b.api("POST", "admin/reset", {"password": PW}, 403)
+    a.api("POST", "admin/reset", {"password": "falsch"}, 400)
+    with monkeypatch.context() as m:
+        m.setattr(backup, "create", lambda tag="": (_ for _ in ()).throw(OSError("voll")))
+        assert "nichts gelöscht" in a.api("POST", "admin/reset", {"password": PW}, 500)["error"]
+    assert full() == [1] * len(tables)
+    secret = pyotp.random_base32()
+    db.run("UPDATE users SET totp_on=1, totp_secret=? WHERE id=1", secret)
+    a.api("POST", "admin/reset", {"password": PW}, 400)
+    a.api("POST", "admin/reset", {"password": PW, "code": "000000"}, 400)
+    assert full() == [1] * len(tables)
+    name = a.api("POST", "admin/reset", {"password": PW, "code": pyotp.TOTP(secret).now()})["backup"]
+    assert full() == [0] * len(tables) and not db.all("SELECT * FROM outbox")
+    assert db.one("SELECT count(*) n FROM users")["n"] == 2 and db.one("SELECT count(*) n FROM stands")["n"] == 1 and db.get("notify")
+    assert name.endswith("-reset.skb") and backup.listing()[0]["name"] == name
+    backup.restore(backup.file(name).read_bytes())
+    assert full() == [1] * len(tables)
+
+
+def test_app_manifest_and_icon():
+    import base64
+    from PIL import Image
+    a, c = user(), C()
+    m = c.open("/manifest.webmanifest")
+    assert m.mimetype == "application/manifest+json" and m.json["start_url"] == "/intern" and m.json["display"] == "standalone"
+    look = lambda url: Image.open(io.BytesIO(c.open(url).data))
+    for i in m.json["icons"] + [{"src": "/app-icon/180.png", "sizes": "180x180"}]:
+        assert "%dx%d" % look(i["src"]).size == i["sizes"]
+    buf = io.BytesIO()
+    Image.new("RGBA", (200, 50), (255, 0, 0, 255)).save(buf, "PNG")
+    r = a.open("/api/admin/logo/light", method="PUT", data=buf.getvalue(), headers={"X-Standkalender": "1"})
+    assert r.status_code == 200 and c.open("/manifest.webmanifest").json["icons"][0]["src"] != m.json["icons"][0]["src"]
+    img = look("/app-icon/180.png")
+    assert db.DEFAULTS["logos"] == {}
+    assert img.mode == "RGB" and img.getpixel((90, 90)) == (255, 0, 0) and img.getpixel((90, 10)) == (255, 255, 255)
+    db.put("logo_light", {"type": "image/png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\nkaputt").decode()})
+    web.icon_png.cache_clear()
+    assert look("/app-icon/192.png").size == (192, 192) and c.open("/app-icon/99.png").status_code == 404

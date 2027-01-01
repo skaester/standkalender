@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.26.0
+- Neue Seite „Dienste“: eigene Dienste und die offenen der nächsten 8 Wochen, mit „Ich übernehme“
+- E-Mail, wenn dich jemand anderes als verantwortlich einträgt, abschaltbar unter „Mein Konto“
+- App auf dem Startbildschirm mit eigenem Logo und ohne Browserleiste, Anleitung unter „Mein Konto“
+- Feiertage je Bundesland im Kalender, auf Wunsch sind die Stände dann geschlossen
+- Kalender zurücksetzen unter „System“, mit Passwort, 2FA-Code und vorherigem Backup
+- Behoben: Nach dem Einspielen eines Backups ohne Logo blieb bis zum Neustart ein altes Logo eingetragen
+
 ## 1.25.0
 - Ein Tipp auf Logo oder Name führt im internen Bereich zum Kalender mit dem heutigen Tag
 - Ohne Gästebuchung sind „Absagen durch Gäste“ und der Menüpunkt „Anfragen“ ausgeblendet; er bleibt, solange noch eine Anfrage offen ist

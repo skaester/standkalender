@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import icalendar
 import recurring_ical_events
 
-from . import db
+from . import db, holidays
 
 TZ = ZoneInfo(os.environ.get("TZ") or "Europe/Berlin")
 FMT = "%Y-%m-%dT%H:%M"
@@ -257,6 +257,7 @@ def days(stand_ids, first, count):
     hours = {d: day_hours(d) for d in grid}
     off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
     shut = closures(grid[0], grid[-1])
+    feast = holidays.between(grid[0], grid[-1]) if db.get("holiday_close") else {}
     # Haben alle Benutzer "Keine Zeit" eingetragen, kann niemand den Stand betreuen.
     alone = {r["date"] for r in db.all("SELECT date FROM absences WHERE date>=? AND date<=? GROUP BY date "
                                        "HAVING count(*)=(SELECT count(*) FROM users)", grid[0].isoformat(), grid[-1].isoformat())}
@@ -274,6 +275,8 @@ def days(stand_ids, first, count):
                     used += n
             closure = next((c["title"] for c in shut if c["first"] <= d.isoformat() <= c["last"]
                             and (c["stands"] is None or sid in c["stands"])), None)
+            holiday = not closure and d.isoformat() in feast
+            closure = closure or feast.get(d.isoformat())
             # Die Belegung richtet sich nach Personen. Ohne vorgegebene Plätze wird ein Tag nie von selbst "Ausgebucht".
             nobody = d.isoformat() in alone
             auto = ("closed" if closure or not is_open else "full" if nobody or cap and used >= cap
@@ -289,5 +292,5 @@ def days(stand_ids, first, count):
             if man == "full" or nobody:  # ausgebucht heißt, dass alle Plätze vergeben sind
                 used = max(used, cap)
             out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
-                                       "events": touched, "groups": groups, "persons": persons, "closure": closure, "nobody": nobody, "by": by}
+                                       "events": touched, "groups": groups, "persons": persons, "closure": closure, "holiday": holiday, "nobody": nobody, "by": by}
     return out

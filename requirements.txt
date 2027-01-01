@@ -9,3 +9,4 @@ pyotp==2.12.5
 segno==1.6.6
 cryptography==51.0.1
 tzdata==2026.6
+pillow==13.0.0

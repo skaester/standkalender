@@ -1,5 +1,6 @@
 """SQLite-Zugriff: eine Verbindung, durch ein Lock geschützt."""
 import contextlib
+import copy
 import json
 import os
 import secrets
@@ -8,7 +9,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -46,6 +47,8 @@ DEFAULTS = {
     "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
     "own_events": True,  # eigene Termine neben Anfragen und Status
     "weeks": False,  # Kalenderwochen in beiden Kalendern
+    "holiday_state": "",  # Bundesland, leer = keine Feiertage
+    "holiday_close": False,  # Stände an Feiertagen schließen
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
     "backup_every": "daily",  # daily, weekly oder monthly
@@ -157,6 +160,8 @@ def migrate():
             _conn.execute("ALTER TABLE users DROP COLUMN view_pc")
             _conn.execute("ALTER TABLE users DROP COLUMN view_phone")
             _conn.execute("DELETE FROM settings WHERE key='views'")
+        if v < 15:  # E-Mail, wenn jemand anderes die Person als verantwortlich einträgt
+            _conn.execute("ALTER TABLE users ADD COLUMN assign_mail INTEGER NOT NULL DEFAULT 1")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
@@ -200,7 +205,7 @@ def run(sql, *args):
 
 def get(key):
     r = one("SELECT value FROM settings WHERE key=?", key)
-    return json.loads(r["value"]) if r else DEFAULTS.get(key)
+    return json.loads(r["value"]) if r else copy.deepcopy(DEFAULTS.get(key))  # Kopie, damit niemand die Vorgabe verändert
 
 
 def put(key, value):

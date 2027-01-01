@@ -20,11 +20,12 @@ from flask import Flask, g, jsonify, request, send_file, session
 from flask.sessions import SecureCookieSessionInterface
 from itsdangerous import BadData, URLSafeSerializer
 from markupsafe import escape
+from PIL import Image
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import backup, db, events, jobs
+from . import backup, db, events, holidays, jobs
 from .events import WEEKDAYS, people, split_link
 
 PH = PasswordHasher()
@@ -239,7 +240,7 @@ def login_session(user, login=False):
 
 def me(u):
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
-            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"]),
+            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"]), "assign_mail": bool(u["assign_mail"]),
             "open_requests": db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"]}
 
 
@@ -323,6 +324,54 @@ def logo(mode):
         raise Err("Nicht gefunden.", 404)
     x = db.get("logo_" + mode)
     return app.response_class(base64.b64decode(x["data"]), mimetype=x["type"])
+
+
+ICON_SIZES = (180, 192, 512)
+
+
+@functools.lru_cache(maxsize=12)
+def icon_png(size, mark, safe):
+    """Quadratisches Symbol aus dem Logo. safe lässt Rand, weil Android Symbole rund zuschneiden kann."""
+    mode = "light" if "light" in db.get("logos") else "dark"
+    img = Image.open(io.BytesIO(base64.b64decode(db.get("logo_" + mode)["data"])))
+    img.thumbnail((2048, 2048))
+    img = img.convert("RGBA")
+    edge = round(size * (.66 if safe else .86))
+    f = edge / max(img.size)
+    img = img.resize([max(1, round(x * f)) for x in img.size], Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (size, size), "#ffffff" if mode == "light" else "#10191c")
+    out.alpha_composite(img, ((size - img.width) // 2, (size - img.height) // 2))
+    buf = io.BytesIO()
+    out.convert("RGB").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def icon_mark():
+    logos = db.get("logos")
+    return logos.get("light") or logos.get("dark") or ""
+
+
+@app.get("/app-icon/<int:size>.png")
+@app.get("/app-icon/<int:size>-rund.png", defaults={"safe": True})
+def app_icon(size, safe=False):
+    if size not in ICON_SIZES:
+        raise Err("Nicht gefunden.", 404)
+    try:
+        blob = icon_mark() and icon_png(size, icon_mark(), safe)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        blob = None  # unlesbares Logo
+    return app.response_class(blob, mimetype="image/png") if blob else app.send_static_file(f"app-{size}.png")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    mark = icon_mark()[:16] or VERSION
+    icon = lambda n, name, purpose: {"src": f"/app-icon/{name}.png?v={mark}", "sizes": f"{n}x{n}", "type": "image/png", "purpose": purpose}
+    r = jsonify({"id": "/intern", "name": db.get("org"), "short_name": db.get("org"), "lang": "de", "start_url": "/intern", "scope": "/",
+                 "display": "standalone", "background_color": "#10191c", "theme_color": "#123f50",
+                 "icons": [icon(192, "192", "any"), icon(512, "512", "any"), icon(512, "512-rund", "maskable")]})
+    r.mimetype = "application/manifest+json"
+    return r
 
 
 @app.get("/healthz")
@@ -415,7 +464,8 @@ def public_month():
         if days[d] == "closed" and all(any(c["first"] <= d <= c["last"] and i in c["on"] for c in shut) for i in ids):
             vacation.append(d)
         bookable[d] = {i: v for i, v in each.items() if v in ("free", "partial")}
-    return ok(month=month, days=days, vacation=vacation, mixed=mixed, bookable=bookable,
+    shown = {d: n for d, n in holidays.between(first, first + dt.timedelta(days=count - 1)).items() if d[:7] == month}
+    return ok(month=month, holidays=shown, days=days, vacation=vacation, mixed=mixed, bookable=bookable,
               closures=[{k: c[k] for k in ("first", "last", "title")}
                         | {"stands": [] if len(c["on"]) == len(ids) else [names[i] for i in c["on"]]} for c in shut if c["on"]])
 
@@ -704,6 +754,13 @@ def get_me():
     return ok(me=me(g.user), mail=bool(db.get("smtp")["host"]))
 
 
+@app.put("/api/me/assign-mail")
+@need()
+def set_assign_mail():
+    db.run("UPDATE users SET assign_mail=? WHERE id=?", int(body().get("on") is True), g.user["id"])
+    return ok()
+
+
 @app.put("/api/me/remind")
 @need()
 def set_remind():
@@ -781,7 +838,7 @@ def calendar():
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
-    return ok(own_events=db.get("own_events"), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
+    return ok(own_events=db.get("own_events"), holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
               hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
               duty=[{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()],
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
@@ -836,11 +893,126 @@ def set_duty():
     if not ids:
         raise Err(NOT_RELEASED)
     with db.tx():
+        before = events.duties(day, day)
         for sid in ids:
-            db.run("DELETE FROM day_resp WHERE stand_id=? AND date=?", sid, day.isoformat())
-            if uid:
-                db.run("INSERT INTO day_resp(stand_id, date, user_id) VALUES(?,?,?)", sid, day.isoformat(), uid)
+            put_duty(sid, day, uid)
+        fresh = [sid for sid in ids if before.get((sid, day.isoformat())) != uid]
+        if uid and fresh and day >= events.now().date():
+            jobs.assigned(uid, g.user, duty_info(fresh, day))
     return ok()
+
+
+def put_duty(sid, day, uid):
+    db.run("DELETE FROM day_resp WHERE stand_id=? AND date=?", sid, day.isoformat())
+    if uid:
+        db.run("INSERT INTO day_resp(stand_id, date, user_id) VALUES(?,?,?)", sid, day.isoformat(), uid)
+
+
+def duty_info(ids, day):
+    _, opens, closes = events.day_hours(day)
+    names = [stand(i)["name"] for i in ids]
+    return f"{WEEKDAYS[day.weekday()]}, {day:%d.%m.%Y}, Schießzeit {opens:%H:%M} bis {closes:%H:%M} Uhr\n" + "\n".join(names)
+
+
+def tell_event(eid, uid):
+    """Benachrichtigt die neu eingetragene Person, bei Serien nur einmal mit dem nächsten Termin."""
+    if not uid or uid == g.user["id"]:
+        return
+    now = events.now()
+    today = dt.datetime.combine(now.date(), dt.time())
+    e = next((x for x in events.between([fetch("events", eid)["stand_id"]], today, today + dt.timedelta(days=1100))
+              if x["id"] == eid and x["end"] > now.strftime(events.FMT)), None)
+    if e:
+        left = (dt.date.fromisoformat(e["start"][:10]) - now.date()).days
+        jobs.assigned(uid, g.user, jobs.describe(e, stand(e["stand_id"])["name"], max(left, 0)), bool(e["recurring"]))
+
+
+OPEN_DAYS = 56  # so weit im Voraus werden offene Dienste gezeigt
+
+
+@app.get("/api/duties")
+@need()
+def duties_list():
+    """Eigene und offene Dienste. Ein Stand steht für alle Termine des Tages, für die niemand eigens eingetragen ist."""
+    now, me_id = events.now(), g.user["id"]
+    today, stop = now.date(), now.strftime(events.FMT)
+    names = {s["id"]: s["name"] for s in stands_public()}
+    begin = dt.datetime.combine(today, dt.time())
+    duty = events.duties(today, dt.date(2100, 12, 31))
+    span_days = max([400] + [(dt.date.fromisoformat(d) - today).days + 1 for (_, d), u in duty.items() if u == me_id])
+    evs = [e for e in events.between(list(names), begin, begin + dt.timedelta(days=min(span_days, 1200))) if e["end"] > stop]
+    shown, until = events.days(list(names), today, span_days), (today + dt.timedelta(days=OPEN_DAYS)).isoformat()
+    off = {r["date"] for r in db.all("SELECT date FROM absences WHERE user_id=?", me_id)}
+    day = lambda e: max(e["start"][:10], today.isoformat())
+    free = [e for e in evs if not e["resp"]]  # Termine ohne eigene Angabe, es gilt die Person am Stand
+
+    def over(d):
+        return events.day_hours(dt.date.fromisoformat(d))[2] <= now
+
+    def row(sid, d, e=None, titles=()):
+        _, a, b = events.day_hours(dt.date.fromisoformat(d))
+        return {"stand_id": sid, "stand": names[sid], "date": d, "from": f"{a:%H:%M}", "to": f"{b:%H:%M}", "event": e and e["id"],
+                "title": e["title"] if e else "", "start": e["start"] if e else "", "end": e["end"] if e else "",
+                "all_day": bool(e and e["all_day"]), "recurring": bool(e and e["recurring"]), "persons": e["persons"] if e else 0,
+                "closed": not e and shown[sid][d]["status"] == "closed", "events": list(titles), "away": d in off}
+
+    def titles(sid, d):
+        return [{"title": e["title"], "time": "" if e["all_day"] or e["signup"] else e["start"][11:], "persons": e["persons"]}
+                for e in free if (e["stand_id"], e["start"][:10]) == (sid, d)]
+
+    mine = [row(sid, d, titles=titles(sid, d)) for (sid, d), u in duty.items() if u == me_id and sid in names and not over(d)]
+    mine += [row(e["stand_id"], day(e), e) for e in evs if e["resp"] == me_id]
+    todo, covered = [], set()
+    for sid in names:
+        for d, x in shown[sid].items():
+            if d < until and x["status"] != "closed" and (sid, d) not in duty and not over(d):
+                todo.append(row(sid, d, titles=titles(sid, d)))
+                covered.add((sid, d))
+    series = set()
+    for e in free:
+        key = (e["stand_id"], e["start"][:10])
+        if key in duty or key in covered or day(e) >= until or e["id"] in series:
+            continue
+        series.add(e["id"])
+        todo.append(row(e["stand_id"], day(e), e))
+    order = lambda x: (x["date"], x["start"][11:] if x["start"][:10] == x["date"] else "", list(names).index(x["stand_id"]))
+    return ok(today=today.isoformat(), mine=sorted(mine, key=order), open=sorted(todo, key=order))
+
+
+@app.post("/api/duties/take")
+@need()
+def take_duty():
+    """Trägt die angemeldete Person ein, aber nur solange noch niemand eingetragen ist."""
+    d, uid = body(), g.user["id"]
+    with db.tx():
+        if d.get("event") is not None:
+            e = fetch("events", number(d, "event", 1, 2**53, "Termin"))
+            at = e["start"][:10]
+            taken = e["resp"] or events.duties(*[dt.date.fromisoformat(at)] * 2).get((e["stand_id"], at)) if not e["recurring"] else e["resp"]
+            spans = [(dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"]))] if not e["recurring"] else coming(e)
+        else:
+            s, day = stand(d.get("stand"), active=True), date(d.get("date"))
+            if not events.released(s["id"], day):
+                raise Err(NOT_RELEASED)
+            taken = events.duties(day, day).get((s["id"], day.isoformat()))
+            spans = [(dt.datetime.combine(day, dt.time()), dt.datetime.combine(day, dt.time(23, 59)))]
+        if taken and taken != uid:
+            raise Err(f"Inzwischen hat sich schon jemand eingetragen: {fetch('users', taken)['name']}.", 409)
+        warn = no_time(uid, spans)
+        if warn and d.get("force") is not True:
+            raise Err(warn, 409, conflicts=[])
+        if d.get("event") is not None:
+            db.run("UPDATE events SET resp=? WHERE id=?", uid, e["id"])
+        else:
+            put_duty(s["id"], day, uid)
+    return ok()
+
+
+def coming(e):
+    """Kommende Zeiten eines Termins, auch einer Serie."""
+    today = dt.datetime.combine(events.now().date(), dt.time())
+    return [tuple(dt.datetime.fromisoformat(x[k]) for k in ("start", "end"))
+            for x in events.between([e["stand_id"]], today, today + dt.timedelta(days=400)) if x["id"] == e["id"]]
 
 
 def free_notes(ids, day):
@@ -998,6 +1170,7 @@ def add_event():
             clash(s["id"], *at, d.get("force"), warn=warn)
         eid = events.create(s["id"], title, note, start, end, repeat=repeat, until=until, persons=persons, by=g.user["id"])
         db.run("UPDATE events SET resp=? WHERE id=?", resp, eid)
+        tell_event(eid, resp)
         return ok(id=eid)
 
 
@@ -1027,6 +1200,8 @@ def edit_event(eid):
         if s["id"] != e["stand_id"]:
             db.run("UPDATE events SET stand_id=? WHERE id=?", s["id"], eid)
         events.save(s["id"], e["href"], cal)
+        if resp != e["resp"]:
+            tell_event(eid, resp)
     return ok()
 
 
@@ -1036,13 +1211,13 @@ def event_resp(eid):
     """Verantwortliche Person allein ändern, für Serien und ganztägige Termine."""
     d, e = body(), fetch("events", eid)
     resp = person(d.get("resp"))
-    today = dt.datetime.combine(events.now().date(), dt.time())
-    spans = [tuple(dt.datetime.fromisoformat(x[k]) for k in ("start", "end"))
-             for x in events.between([e["stand_id"]], today, today + dt.timedelta(days=400)) if x["id"] == eid] if resp else []
-    warn = no_time(resp, spans)
+    warn = no_time(resp, coming(e) if resp else [])
     if warn and d.get("force") is not True:
         raise Err(warn, 409, conflicts=[])
-    db.run("UPDATE events SET resp=? WHERE id=?", resp, eid)
+    with db.tx():
+        db.run("UPDATE events SET resp=? WHERE id=?", resp, eid)
+        if resp != e["resp"]:
+            tell_event(eid, resp)
     return ok()
 
 
@@ -1411,7 +1586,8 @@ def system():
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
-                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "own_events")})
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "own_events", "holiday_state", "holiday_close")},
+              states=holidays.STATES)
 
 
 @app.put("/api/admin/mail")
@@ -1438,6 +1614,56 @@ def save_mail():
         db.put("notify", notify)
         db.put("mail_error", "")
     return ok()
+
+
+@app.put("/api/admin/holidays")
+@need("admin")
+def save_holidays():
+    d = body()
+    if d.get("state") not in ("", *holidays.STATES):
+        raise Err("Unbekanntes Bundesland.")
+    with db.tx():
+        db.put("holiday_state", d["state"])
+        db.put("holiday_close", bool(d["state"]) and d.get("close") is True)
+    return ok()
+
+
+# Nur die Kalenderdaten. Benutzer, Stände und Einstellungen bleiben.
+RESET = {"events": "Termine", "requests": "Anfragen", "day_status": "Status", "day_notes": "Notizen", "day_resp": "Dienste",
+         "absences": "„Keine Zeit“", "closures": "Schließzeiten"}
+
+
+@app.get("/api/admin/reset")
+@need("admin")
+def reset_info():
+    return ok(counts=[{"name": n, "count": db.one(f"SELECT count(*) n FROM {t}")["n"]} for t, n in RESET.items()], totp=bool(g.user["totp_on"]))
+
+
+@app.post("/api/admin/reset")
+@need("admin")
+def reset():
+    """Löscht alle Kalenderdaten. Passwort, zweiter Faktor und ein gelungenes Backup sind Bedingung."""
+    d = body()
+    confirm_password(d.get("password"))
+    if g.user["totp_on"]:
+        key = f"totp:{g.user['id']}"
+        if throttle.blocked(key, 6):
+            raise Err("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.", 429)
+        if not check_totp(g.user, d.get("code")):
+            throttle.fail(key)
+            raise Err("Der Code ist falsch oder wurde schon verwendet.")
+        throttle.clear(key)
+    with db.lock:  # zwischen Backup und Löschen darf nichts mehr dazukommen
+        try:
+            name = backup.create("reset")
+        except Exception as e:
+            app.logger.exception("Backup vor dem Zurücksetzen fehlgeschlagen")
+            raise Err("Das Backup ist fehlgeschlagen. Es wurde nichts gelöscht.", 500) from e
+        with db.tx():
+            for t in ("reminded", "outbox", *RESET):
+                db.run(f"DELETE FROM {t}")
+    app.logger.warning("Kalender zurückgesetzt, vorher gesichert als %s", name)
+    return ok(backup=name)
 
 
 @app.put("/api/admin/guest-booking")

@@ -79,6 +79,19 @@ def describe(e, stand, left):
     return "\n".join(x for x in lines if x)
 
 
+def assigned(uid, by, info, series=False):
+    """Meldet einer Person, dass jemand anderes sie als verantwortlich eingetragen hat."""
+    u = db.one("SELECT * FROM users WHERE id=?", uid or 0)
+    if not u or u["id"] == by["id"] or not u["assign_mail"] or not info:
+        return
+    base = os.environ.get("BASE_URL", "").rstrip("/")
+    queue(u["email"], "Du bist für einen Termin verantwortlich" if not series else "Du bist für eine Terminserie verantwortlich",
+          f"Hallo {u['name']},\n\n{by['name']} hat dich als verantwortlich eingetragen"
+          + (". Das gilt für die ganze Serie, hier der nächste Termin" if series else "") + f":\n\n{info}"
+          + (f"\n\nDeine Dienste: {base}/intern#dienste" if base else "")
+          + "\n\nDiese E-Mails kannst du im internen Bereich unter „Mein Konto“ ausschalten.\n")
+
+
 def reminders():
     """Einmal am Morgen: jede verantwortliche Person bekommt ihre anstehenden Termine in einer E-Mail."""
     now = events.now()
