@@ -29,7 +29,8 @@ const NAMES = { ...STDN }, SHORT = {};
 function setNames(l) { for (const k in STDN) { NAMES[k] = l?.[k] || STDN[k]; SHORT[k] = k === 'partial' && NAMES[k] === STDN[k] ? 'Teilweise' : NAMES[k]; } }
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 /* Trainingstage: S.train kommt fertig berechnet vom Server, {art: {datum: {from, to, stands}}} */
-const KINDS = { training: { v: 'tr', name: 'Öffentliches Schießen', h: 'Trainingstage (öffentliches Schießen)' }, youth: { v: 'yt', name: 'Jugendtraining', h: 'Trainingstage Jugend' } };
+const KIND = { hours: 'Schießzeiten', training: 'Öffentliches Schießen', youth: 'Jugendtraining' }; // Standardnamen
+const KINDS = { training: { v: 'tr', get name() { return S.names?.training || KIND.training; }, h: 'Trainingstage - öffentliches Schießen' }, youth: { v: 'yt', get name() { return S.names?.youth || KIND.youth; }, h: 'Trainingstage - Jugend' } };
 const trains = (d, st) => Object.entries(KINDS).map(([k, x]) => { const t = S.train?.[k]?.[d]; return { ...x, ...t, l: t ? st.filter(s => t.stands.includes(s.id)) : [] }; }).filter(x => x.l.length);
 const trCls = (d, st) => { const t = trains(d, st); return t.length > 1 ? 'trd both' : t.length ? `trd k-${t[0].v}` : ''; };
 const trainLine = (d, st) => trains(d, st).map(t => h`<p class="trl k-${t.v}"><b>${t.name}</b><br>${t.from} bis ${t.to} Uhr · ${t.l.map(s => s.name).join(', ')}</p>`);
@@ -341,7 +342,7 @@ A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' :
 const monthUrl = () => `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`;
 async function loadPublic() {
   const seq = ++S.seq, d = await api('GET', monthUrl());
-  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.train = d.training; S.week = d.training_week; S.month = d.month; drawPublic(); }
+  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.train = d.training; S.names = d.names; S.week = d.training_week; S.month = d.month; drawPublic(); }
 }
 const mixName = l => `${l.length > 2 ? 'Einzelne Stände' : 'Ein Stand'} ${NAMES.full === STDN.full ? 'ausgebucht' : `„${NAMES.full}“`}`;
 const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
@@ -361,7 +362,7 @@ function drawPublic() {
   const kinds = Object.keys(KINDS).filter(k => S.week[k]?.length);
   // Buchbare Wochentage der gewählten Stände, in derselben Liste wie die Trainingstage
   const book = c.hours.map((t, i) => ({ t, i, st: t.open ? c.stands.filter(s => (S.stand === 'all' || s.id === S.stand) && !(t.off || []).includes(s.id)) : [] })).filter(x => x.st.length);
-  const plan = h`<div class="trn">${book.length > 0 && h`<div><b>${c.hours_name || 'Schießzeiten'}</b>${book.map(({ t, i, st }) => h`<p>${WDL[i]} ${t.from} bis ${t.to} Uhr <span class="mut">${st.map(s => s.name).join(', ')}</span></p>`)}</div>`}${kinds.map(k => h`<div><b>${KINDS[k].name}</b>${S.week[k].map(t => h`<p>${WDL[t.day]} ${t.from} bis ${t.to} Uhr <span class="mut">${c.stands.filter(s => t.stands.includes(s.id)).map(s => s.name).join(', ')}</span></p>`)}</div>`)}</div>`;
+  const plan = h`<div class="trn">${book.length > 0 && h`<div><b>${c.hours_name || KIND.hours}</b>${book.map(({ t, i, st }) => h`<p>${WDL[i]} ${t.from} bis ${t.to} Uhr <span class="mut">${st.map(s => s.name).join(', ')}</span></p>`)}</div>`}${kinds.map(k => h`<div><b>${KINDS[k].name}</b>${S.week[k].map(t => h`<p>${WDL[t.day]} ${t.from} bis ${t.to} Uhr <span class="mut">${c.stands.filter(s => t.stands.includes(s.id)).map(s => s.name).join(', ')}</span></p>`)}</div>`)}</div>`;
   redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal ${c.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<div class="wd">${w}</div>`)}${withWeeks(days, cells)}</div><div class="leg">${(c.booking ? [['free', 'free'], ['partial', 'part'], ['full', 'full'], ownClosed(c.colors) && ['closed', 'cl']] : []).filter(Boolean).map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}${kinds.map(k => h`<span><b style="background:var(--${KINDS[k].v})"></b>${KINDS[k].name}</span>`)}</div>${c.booking && kinds.length + book.length > 0 && plan}${feastList(S.feast)}${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>${NAMES.closed} ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${!c.booking ? h`<div class="col"><h2>Trainingstage</h2>${plan}</div>` : S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && (e.tagName !== 'SELECT' || [...e.options].some(o => o.value === v))) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
@@ -483,7 +484,7 @@ V.kalender = async () => {
   S.reload = V.kalender;
   const seq = S.seq, month = S.month, d = await api('GET', 'calendar?month=' + month);
   if (seq !== S.seq || month !== S.month || S.view !== 'kalender') return; // inzwischen weitergeblättert
-  S.cal = d; S.train = d.training; S.open = d.open_requests;
+  S.cal = d; S.train = d.training; S.names = d.names; S.open = d.open_requests;
   d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
   if (S.day.slice(0, 7) !== S.month) S.day = d.today.slice(0, 7) === S.month ? d.today : S.month + '-01';
@@ -939,14 +940,14 @@ A.delRequest = async d => {
 V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
-  S.plans = { hours: d.hours, hours_name: d.hours_name, training: d.training, youth: d.youth };
+  S.plans = { hours: d.hours, training: d.training, youth: d.youth, names: { ...d.names, hours: d.hours_name } };
   page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als „${NAMES.full}“. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form><form class="col" data-form="general" data-auto><label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p></form></section>
   <section class="col">${fold('hours', 'Buchbare Wochentage', 'Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind.', d)}${Object.entries(KINDS).map(([k, x]) => fold(k, x.h, 'An diesen Tagen bekommt das Kästchen im Kalender eine eigene Farbe. Uhrzeit und Stände stehen unter dem Datum. Anfragen und Belegung ändern sich dadurch nicht.', d))}</section></div>`);
   drawStands(); copyLabel();
 };
 const dayLine = days => days.some(x => x.open) ? days.map((x, i) => x.open && h`<span>${WD[i]} ${x.from} bis ${x.to}</span>`) : h`<span>Keine Tage eingestellt</span>`;
 const fold = (k, title, text, d) => h`<details class="fo"><summary><b>${title}</b><span class="dl">${dayLine(S.plans[k])}</span></summary><div class="col"><p class="mut">${text}</p><form class="col" data-form="week" data-k="${k}" data-auto>${weekFields(k, d.stands)}</form></div></details>`;
-const weekFields = (k, stands) => { const act = stands.filter(s => s.active), days = S.plans[k]; return h`${k === 'hours' && h`<label>Name für Gäste<input name="title" value="${S.plans.hours_name}" placeholder="Schießzeiten" maxlength="40" autocomplete="off"></label>`}<div>${days.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}><span data-sn="${s.id}">${s.name}</span></label>`)}</div>`}</div>`)}</div>
+const weekFields = (k, stands) => { const act = stands.filter(s => s.active), days = S.plans[k]; return h`<div class="tx"><input name="title" value="${S.plans.names[k]}" placeholder="${KIND[k]}" aria-label="Name" title="Name im Kalender, Standard: ${KIND[k]}" maxlength="40" autocomplete="off"></div><div>${days.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}><span data-sn="${s.id}">${s.name}</span></label>`)}</div>`}</div>`)}</div>
   ${k === 'hours' && h`<div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, days.findIndex(x => x.open))}"></button></div>`}<p class="err" role="alert"></p>`; };
 // Eine Fehlermeldung darf nicht hinter einem zugeklappten Abschnitt verschwinden.
 document.addEventListener('toggle', e => { 
@@ -985,7 +986,8 @@ F.week = async f => {
     const off = [...(S.plans[k][i].off || []).filter(id => !all.some(x => +x.value === id)), ...no]; // Inaktive Stände behalten ihre Einstellung
     return { open: d['o' + i], from: d['f' + i], to: d['t' + i], off };
   });
-  await (k === 'hours' ? api('PUT', 'admin/booking', { hours: days, hours_name: d.title }) : api('PUT', 'admin/training', { kind: k, days }));
+  await (k === 'hours' ? api('PUT', 'admin/booking', { hours: days, hours_name: d.title }) : api('PUT', 'admin/training', { kind: k, days, name: d.title }));
+  S.plans.names[k] = d.title.trim();
   S.plans[k] = days; $('.dl', f.closest('details')).innerHTML = h`${dayLine(days)}`; S.cfg = await api('GET', 'public/config'); toast('Gespeichert');
 };
 F.general = async f => {
@@ -1115,7 +1117,7 @@ const LINES = {
 };
 function foldLine(k) { const e = $(`[data-f="${k}"]`); if (e) $('.dl', e).innerHTML = h`${LINES[k](e).filter(Boolean).map(x => x[0] === '!' ? h`<span class="err">${x.slice(1)}</span>` : h`<span>${x}</span>`)}`; }
 V.system = async () => {
-  const seq = S.seq, d = await api('GET', 'admin/system'); if (seq !== S.seq) return; S.sys = d; const m = d.smtp;
+  const seq = S.seq, d = await api('GET', 'admin/system'); if (seq !== S.seq) return; S.sys = d; S.names = d.names; const m = d.smtp;
   const open = new Set($$('.fo[open]').map(e => e.dataset.f)); // nach dem Neuzeichnen bleibt offen, was offen war
   const box = (k, title, c) => h`<details class="fo" data-f="${k}" ${raw(open.has(k) ? 'open' : '')}><summary><b>${title}</b><span class="dl"></span></summary><div class="col">${c}</div></details>`;
   page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><h3>Update</h3><div class="col" id="upd">${updateBox(d.update)}</div>

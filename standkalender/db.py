@@ -45,6 +45,8 @@ DEFAULTS = {
     "training": [{"open": False, "from": "17:00", "to": "20:00", "off": []} for _ in range(7)],  # öffentliches Schießen
     "youth": [{"open": False, "from": "16:00", "to": "18:00", "off": []} for _ in range(7)],  # Jugendtraining
     "max_days": 365,
+    "training_name": "",  # eigene Namen der Trainingstage, leer: Standardname
+    "youth_name": "",
     "hours_name": "",  # Überschrift der buchbaren Wochentage für Gäste, leer: Schießzeiten
     "retention_days": 30,
     "retention_rejected_days": 7,

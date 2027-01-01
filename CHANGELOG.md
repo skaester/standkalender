@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.36.0
+- Die beiden Trainingstage lassen sich unter „Stände“ umbenennen, wie die buchbaren Wochentage. Der Standardname steht grau in der Box
+- Die Abschnitte heißen jetzt „Trainingstage - öffentliches Schießen“ und „Trainingstage - Jugend“
+
 ## 1.35.0
 - Gäste sehen unter dem Kalender auch die Zeiten der buchbaren Wochentage mit den Ständen. Den Namen dafür legst du unter „Stände → Buchbare Wochentage“ fest
 

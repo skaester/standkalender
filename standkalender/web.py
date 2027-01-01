@@ -399,6 +399,10 @@ def stands_public():
     return db.all("SELECT id, name FROM stands WHERE active=1 ORDER BY position, id")
 
 
+def training_names(kinds=events.TRAINING):
+    return {k: db.get(k + "_name") for k in kinds}
+
+
 def guest_training():
     """Arten von Trainingstagen, die Gäste sehen dürfen und für die es Tage mit einem aktiven Stand gibt."""
     ids = {s["id"] for s in stands_public()}
@@ -488,7 +492,7 @@ def public_month():
     week = {k: [{"day": n, "from": t["from"], "to": t["to"], "stands": on} for n, t in enumerate(db.get(k))
                 if t["open"] and (on := [i for i in ids if i not in t["off"]])] for k in kinds}
     return ok(month=month, holidays=shown, days=days, vacation=vacation, mixed=mixed, bookable=bookable,
-              training=events.training(kinds, by_stand), training_week=week,
+              training=events.training(kinds, by_stand), training_week=week, names=training_names(kinds),
               closures=[{k: c[k] for k in ("first", "last", "title")}
                         | {"stands": [] if len(c["on"]) == len(ids) else [names[i] for i in c["on"]]} for c in shut if c["on"]])
 
@@ -862,13 +866,13 @@ def calendar():
     duty = [{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()]
     if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Beschreibungen, Anfragen und Abwesenheiten
         return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[], stands=stands,
-                  hours=db.get("hours"), training=training, days=viewer_days(days), events=[e | {"note": ""} for e in evs],
+                  hours=db.get("hours"), training=training, names=training_names(), days=viewer_days(days), events=[e | {"note": ""} for e in evs],
                   today=events.now().date().isoformat(), duty=duty, notes=[], open_requests=0, requests=[])
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
     return ok(own_events=db.get("own_events"), holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
-              hours=db.get("hours"), training=training, days=days, events=evs, today=events.now().date().isoformat(),
+              hours=db.get("hours"), training=training, names=training_names(), days=days, events=evs, today=events.now().date().isoformat(),
               duty=duty,
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
@@ -1491,7 +1495,7 @@ def del_device(did):
 @need("admin")
 def admin_stands():
     return ok(stands=db.all("SELECT s.*, (SELECT count(*) FROM events e WHERE e.stand_id=s.id) events "
-                            "FROM stands s ORDER BY position, id"),
+                            "FROM stands s ORDER BY position, id"), names=training_names(),
               **{k: db.get(k) for k in ("org", "hours", "hours_name", "max_days", *events.TRAINING)})
 
 
@@ -1545,7 +1549,7 @@ def save_booking():
     if "hours" in d:
         new["hours"] = week_arg(d["hours"])
     if "hours_name" in d:
-        new["hours_name"] = text(d, "hours_name", "Name für Gäste", 40, need=False)
+        new["hours_name"] = text(d, "hours_name", "Name", 40, need=False)
     with db.tx():
         for k, v in new.items():
             db.put(k, v)
@@ -1556,7 +1560,12 @@ def save_booking():
 @need("admin")
 def save_training():
     d = body()
-    db.put(kind_arg(d), week_arg(d.get("days")))
+    kind, days = kind_arg(d), week_arg(d.get("days"))
+    name = text(d, "name", "Name", 40, need=False) if "name" in d else None
+    with db.tx():
+        db.put(kind, days)
+        if name is not None:
+            db.put(kind + "_name", name)
     return ok()
 
 
@@ -1678,7 +1687,7 @@ def system():
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
                                         "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "guest_training", "guest_youth", "own_events", "holiday_state", "holiday_close")},
-              states=holidays.STATES)
+              states=holidays.STATES, names=training_names())
 
 
 @app.put("/api/admin/mail")

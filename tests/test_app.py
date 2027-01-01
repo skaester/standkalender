@@ -1454,10 +1454,16 @@ def test_training_days():
     assert pub(day) == "free"  # Trainingstage ändern den Status nicht
     g = month(C(), "public/month?stand=1&")
     assert g["training"]["training"] == {} and g["training_week"] == {"training": [], "youth": [{"day": 0, "from": "17:00", "to": "20:00", "stands": [1]}]}
+    # Eigene Namen. Ohne Namen in der Anfrage bleibt der bisherige stehen.
+    a.api("PUT", "admin/training", {"kind": "youth", "days": plan(), "name": "x" * 41}, 400)
+    a.api("PUT", "admin/training", {"kind": "youth", "days": plan(), "name": " Nachwuchs "})
+    a.api("PUT", "admin/training", {"kind": "youth", "days": plan()})
+    assert month(C(), "public/month?stand=all&")["names"]["youth"] == month(a, "calendar?")["names"]["youth"] == "Nachwuchs"
+    assert a.api("GET", "admin/stands")["names"] == a.api("GET", "admin/system")["names"] == {"training": "", "youth": "Nachwuchs"}
     # Nur was freigegeben ist, erreicht die Gäste.
     a.api("PUT", "admin/guest-training", {"kind": "youth", "on": False})
     g = month(C(), "public/month?stand=all&")
-    assert set(g["training"]) == set(g["training_week"]) == {"training"}
+    assert set(g["training"]) == set(g["training_week"]) == set(g["names"]) == {"training"}
     a.api("PUT", "admin/guest-booking", {"on": False})
     cfg, g = C().api("GET", "public/config"), month(C(), "public/month?stand=all&")
     assert cfg["guests"] is True and cfg["booking"] is False and len(cfg["stands"]) == 2 and cfg["hours"] == []
