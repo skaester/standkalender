@@ -415,7 +415,7 @@ def public_config():
     guests = bool(booking or guest_training())
     return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [],
               hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), outline=db.get("outline"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -1889,6 +1889,18 @@ def save_colors():
         except (AssertionError, AttributeError, KeyError, TypeError):
             raise Err("Ungültige Farbe.") from None
     db.put("colors", c)
+    return ok()
+
+
+@app.put("/api/admin/outline")
+@need("admin")
+def save_outline():
+    """Welche Farben nur als Rand erscheinen. Der Urlaub ist ohnehin nur ein Balken."""
+    d, kinds = body(), ("free", "partial", "full", "closed", "training", "youth")
+    if not isinstance(d.get("on"), list) or any(k not in kinds for k in d["on"]):
+        raise Err("Ungültige Auswahl.")
+    db.put("outline", {"on": [k for k in kinds if k in d["on"]], "width": number(d, "width", 1, 6, "Stärke"),
+                       "vacation": number(d, "vacation", 2, 10, "Stärke")})
     return ok()
 
 

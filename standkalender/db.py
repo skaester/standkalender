@@ -39,6 +39,7 @@ CREATE TABLE outbox(id INTEGER PRIMARY KEY, rcpt TEXT NOT NULL, subject TEXT NOT
 DAY = {"open": True, "from": "09:00", "to": "19:00"}
 DEFAULTS = {
     "org": "Standkalender",
+    "outline": {"on": [], "width": 3, "vacation": 5},  # Farben, die nur als Rand gezeichnet werden, dessen Stärke und die des Urlaubsbalkens in Pixeln
     "colors": None,  # None = Standardfarben aus style.css
     "labels": {},  # eigene Bezeichnungen der Status, was fehlt, heißt wie in STATUS_NAMES
     "hours": [dict(DAY) for _ in range(7)],

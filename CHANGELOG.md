@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.37.0
+- Farben im Kalender: Für jeden Status und beide Trainingstage lässt sich „Nur Rand“ wählen. Der Inhalt bleibt dann leer, die Stärke des Rands ist einstellbar
+- Die Stärke des Urlaubsbalkens lässt sich getrennt davon einstellen
+
 ## 1.36.0
 - Die beiden Trainingstage lassen sich unter „Stände“ umbenennen, wie die buchbaren Wochentage. Der Standardname steht grau in der Box
 - Die Abschnitte heißen jetzt „Trainingstage - öffentliches Schießen“ und „Trainingstage - Jugend“
