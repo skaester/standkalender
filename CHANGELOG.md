@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.26.1
+- Feiertage sind mit einem blauen Kreuz hinter dem Datum markiert, im Gästekalender nur an geschlossenen Tagen
+
 ## 1.26.0
 - Neue Seite „Dienste“: eigene Dienste und die offenen der nächsten 8 Wochen, mit „Ich übernehme“
 - E-Mail, wenn dich jemand anderes als verantwortlich einträgt, abschaltbar unter „Mein Konto“
