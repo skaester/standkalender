@@ -441,7 +441,7 @@ F.password = async f => { const first = S.me.must_change; S.me = (await api('POS
 const VIEWS = { kalender: ['Kalender', 'cal'], dienste: ['Dienste', 'duty', 2], anfragen: ['Anfragen', 'in', 2], urlaub: ['Urlaub', 'off', 2], staende: ['Stände', 'target', 1], benutzer: ['Benutzer', 'users', 1], sync: ['Synchronisation', 'sync', 2], system: ['System', 'gear', 1], konto: ['Mein Konto', 'user'] };
 const V = {};
 const ROLES = { viewer: 'Betrachter', user: 'Benutzer', admin: 'Administrator' };
-/* Betrachter sehen nur den Kalender: Belegung, Termine und Verantwortliche, keine Notizen. Durchgesetzt wird das auf dem Server. */
+/* Betrachter sehen nur den Kalender: Belegung, Termine und Verantwortliche, keine Beschreibungen. Durchgesetzt wird das auf dem Server. */
 const looker = () => S.me.role === 'viewer';
 /* VIEWS, dritter Wert: 1 = nur Administratoren, 2 = nicht für Betrachter */
 const mayOpen = k => { const n = VIEWS[k][2]; return !n || (n === 1 ? S.me.role === 'admin' : !looker()); };
@@ -526,6 +526,28 @@ function lines(d) {
   const rows = open ? l : l.filter(dots), wide = rows.some(dots);
   return rows.length > 0 && h`<span class="lns">${rows.map(r => h`<span>${wide && h`<span class="dts">${r.who.slice(0, 3).map(u => h`<i style="background:${u.color}"></i>`)}${r.none && h`<i class="no"></i>`}</span>`}${open && h`<b class="${r.st}"></b>`}</span>`)}</span>`;
 }
+/* Computer: je Stand erst die verantwortliche Person, dann der Status. So ist auch die Anzahl der offenen Stände zu sehen.
+   Ist alles geschlossen, gibt es nur eine Zeile. */
+function duo(d) {
+  const on = picked().filter(s => S.cal.days[s.id][d].status !== 'closed'), rows = on.length ? on.map(s => ({ st: S.cal.days[s.id][d].status, ...respOn(d, [s]) })) : [{ st: 'closed', ...respOn(d) }];
+  return h`<span class="duo">${rows.map(r => h`<span class="du">${r.who.slice(0, 3).map(u => h`<span class="pp rp" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${r.none && h`<span class="pp rp no">${icon('user')}<span>Niemand</span></span>`}<span class="st ${r.st}">${SHORT[r.st]}</span></span>`)}</span>`;
+}
+/* Passt der Name nicht ins Feld, bleibt nur die farbige Figur. */
+const fit = () => $$('.du').forEach(e => { e.classList.remove('tight'); e.classList.toggle('tight', e.scrollWidth > e.clientWidth); });
+addEventListener('resize', fit); document.fonts.ready.then(fit);
+/* Maus über einem Tag: Feiertag oder Urlaub, dazu Beschreibungen der Stände und Termine. Betrachter bekommen nur den ersten Teil. */
+const tip = document.createElement('div'); tip.id = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true; document.body.append(tip);
+function showTip(g) {
+  const d = g.dataset.d, off = [S.cal.holidays[d], sum(d).vac].filter(Boolean).join(', '), l = looker() ? [] : picked().map(s => { const { evs, ups } = eventsOn(s.id, d); return { s, n: noteOf(s.id, d)?.note, ev: [...evs, ...ups] }; }).filter(x => x.n || x.ev.length);
+  if (!off && !l.length) return;
+  tip.innerHTML = h`<div><b>${long(d)}</b>${off && h`<p class="mut">${off}</p>`}</div>${l.map(x => h`<div><b class="tn">${x.s.name}</b>${x.n && h`<p class="pre">${x.n}</p>`}${x.ev.map(e => h`<p class="te" style="--u:${respOf(e)?.color || 'var(--line)'}"><b>${e.title}</b><br><span class="mut">${e.start.slice(11, 16)} bis ${e.end.slice(11, 16)} Uhr</span>${e.note && h`<br><span class="pre">${e.note}</span>`}</p>`)}</div>`)}`;
+  tip.hidden = false;
+  const r = g.getBoundingClientRect(), w = tip.offsetWidth, t = tip.offsetHeight;
+  tip.style.left = Math.max(8, r.right + 8 + w < innerWidth ? r.right + 8 : r.left - w - 8) + 'px'; tip.style.top = Math.max(8, Math.min(r.top, innerHeight - t - 8)) + 'px';
+}
+for (const t of ['scroll', 'keydown']) addEventListener(t, () => { tip.hidden = true; }, true);
+document.documentElement.addEventListener('pointerleave', () => { tip.hidden = true; });
+document.addEventListener('pointerover', e => { if (e.pointerType !== 'mouse') return; const g = e.target.closest?.('.g[data-d]'); tip.hidden = true; if (g && !document.querySelector('dialog[open]')) showTip(g); });
 const orphan = e => !respOf(e) && e.end.slice(0, 10) >= S.cal.today;
 const noteOf = (id, d) => S.cal.notes.find(n => n.stand_id === id && n.date === d);
 const noteBy = n => n ? `Zuletzt geändert von ${n.by_name} am ${stamp(n.changed)}` : '';
@@ -536,13 +558,14 @@ function drawCalendar() {
     const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle'].filter(Boolean).join(' ');
     const notes = picked().map(p => [p, noteOf(p.id, s)]).filter(n => n[1]), hint = notes.map(([p, n]) => picked().length > 1 ? `${p.name}: ${n.note}` : n.note).join('\n');
     const off = awayOn(s), duty = respOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
-    const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), S.cal.holidays[s] && `Feiertag: ${S.cal.holidays[s]}`, x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, duty.who.length > 0 && `verantwortlich: ${duty.who.map(first).join(', ')}`, duty.none && 'ein Termin ohne verantwortliche Person', notes.length > 0 && 'mit Notiz'].filter(Boolean).join(', ');
-    return h`<button class="${cls}" ${raw(idle(s) ? 'aria-disabled="true" tabindex="-1"' : 'data-do="day"')} data-d="${s}" aria-label="${long(s)}, ${say}" title="${[S.cal.holidays[s], x.vac].filter(Boolean).join(', ')}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b class="${S.cal.holidays[s] && fx()}">${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${S.cal.holidays[s] && h`<span class="hol">${S.cal.holidays[s]}</span>`}${lines(s)}<span class="st ${x.status}">${SHORT[x.status]}</span>${x.mixed && h`<u class="mix" title="${mixName(S.cal.stands)}"></u>`}<span class="inf">${duty.who.slice(0, 3).map(u => h`<span class="pp rp" title="Verantwortlich: ${u.name}" style="--u:${u.color};--ut:${inkOn(u.color)}">${icon('user')}<span>${first(u)}</span></span>`)}${duty.who.length > 3 && h`<span class="pp plain">+${duty.who.length - 3}</span>`}${duty.none && h`<span class="pp bad nob" title="Niemand verantwortlich">${icon('user')}Niemand</span>`}${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt" title="${hint}">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u class="${x.brim && 'brim'}" style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
+    const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), S.cal.holidays[s] && `Feiertag: ${S.cal.holidays[s]}`, x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, duty.who.length > 0 && `verantwortlich: ${duty.who.map(first).join(', ')}`, duty.none && 'ein Termin ohne verantwortliche Person', notes.length > 0 && 'mit Beschreibung'].filter(Boolean).join(', ');
+    return h`<button class="${cls}" ${raw(idle(s) ? 'aria-disabled="true" tabindex="-1"' : 'data-do="day"')} data-d="${s}" aria-label="${long(s)}, ${say}">${x.vac && h`<u class="vac"></u>`}<span class="hd"><b class="${S.cal.holidays[s] && fx()}">${+s.slice(8)}</b>${off.length > 0 && h`<span class="aw" title="Keine Zeit: ${off.map(first).join(', ')}">${off.slice(0, 3).map(u => h`<s style="--u:${u.color};--ut:${inkOn(u.color)}">${first(u)}</s>`)}${off.length > 3 && h`<span>+${off.length - 3}</span>`}</span>`}</span>${S.cal.holidays[s] && h`<span class="hol">${S.cal.holidays[s]}</span>`}${lines(s)}${duo(s)}<span class="inf">${x.late > 0 && h`<span class="pp bad">${icon('warn')}${count(x.late, 'Termin', 'Termine')}</span>`}${late && h`<span class="pp bad">${icon('warn')}${late}</span>`}${x.loose > 0 && h`<span class="pp plain">${people(x.loose)}</span>`}${x.reqs > 0 && h`<span class="pp ask">${count(x.reqs, 'Anfrage', 'Anfragen')}</span>`}${notes.length > 0 && h`<span class="pp nt">${noteIcon}</span>`}</span>${x.cap > 0 && h`<span class="m">${x.used} / ${x.cap} Pers.<u><u class="${x.brim && 'brim'}" style="width:${Math.min(100, Math.round(x.used / x.cap * 100))}%"></u></u></span>`}</button>`;
   });
   const load = tot.cap ? h`<span class="occ"><b>${Math.round(tot.used / tot.cap * 100)} % belegt</b> <span class="mut">(${tot.used} von ${tot.cap} Personen)</span></span>` : h`<span class="occ"><b>${people(tot.loose)}</b> <span class="mut">${S.me.role === 'admin' && '(Plätze je Stand unter „Stände“ vorgeben)'}</span></span>`;
   page(h`${tabs(S.cal.stands, true)}<div class="ph">${slider(S.cal.stands)}<p>${load}</p></div><div class="split"><div><div class="wdg mut ${S.cfg.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<span>${w}</span>`)}</div><div class="grid ${S.cfg.weeks && 'kw'}">${withWeeks(days, cells)}</div>${feastList(S.cal.holidays, 'small')}<p class="mut hold">${!looker() && 'Zum Bearbeiten lange auf den Tag tippen. '}Wischen wechselt den Monat.</p></div><div class="col" id="day">${dayInfo()}</div></div>`,
     h`<div class="row wrap"><h2>${monthName(S.month)}</h2>${nav()}${load}</div>`);
   if (dlg.open && $('.dayw', dlg)) openDay();
+  fit();
 }
 /* Fenster mit allem zu einem Tag. Änderungen sammelt S.draft, gespeichert wird erst mit „Speichern“. Termine und
    Anfragen speichern für sich, danach kehrt die Ansicht mit den gesammelten Änderungen hierher zurück (S.back). */
@@ -580,8 +603,8 @@ A.apply = async () => {
     while (D.ranges.length) { const x = D.ranges[0]; await api('PUT', 'absence', { date: x.first, until: x.last, on: true, user: x.user }); D.ranges.shift(); }
     S.draft = null; dlg.close();
   } finally { S.busy = false; await V.kalender(); }
-  toast(merged ? 'Gespeichert. Jemand hat eine Notiz gleichzeitig geändert, beide Fassungen stehen jetzt untereinander.' : 'Änderungen gespeichert');
-  const l = free.filter(n => !noted.includes(String(n.stand_id))); // gerade erst geschriebene Notizen bleiben
+  toast(merged ? 'Gespeichert. Jemand hat eine Beschreibung gleichzeitig geändert, beide Fassungen stehen jetzt untereinander.' : 'Änderungen gespeichert');
+  const l = free.filter(n => !noted.includes(String(n.stand_id))); // gerade erst geschriebene Beschreibungen bleiben
   if (l.length) { await dropNotes(l); await V.kalender(); }
 };
 /* Schieber mit Finger oder Maus ziehen. Er rastet beim nächsten wählbaren Stand ein. */
@@ -652,7 +675,7 @@ function dayInfo() {
     const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = asksOn(s.id, d), free = released(s.id, d);
     const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Notiz:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${x.status}">${free ? NAMES[x.status] : 'Nicht freigegeben'}</span></div>${lines.length > 0 && h`<p class="mut pre">${lines.join('\n')}</p>`}${dutyLine(s.id, d)}${manualRow(x)}${n && h`<div><p class="pre"><b>Beschreibung:</b> ${n.note}</p><small class="mut">${noteBy(n)}</small></div>`}
     ${asks.length > 0 && h`<div><p><b>${count(asks.length, 'offene Anfrage', 'offene Anfragen')}</b></p>${asks.map(r => h`<p>${r.name}${r.persons > 0 && `, ${people(r.persons)}`}</p>`)}</div>`}${dayEvents(x, evs, ups)}</section>`;
   })}${!looker() && h`<p class="mut dbl">Zum Bearbeiten doppelt auf den Tag klicken.</p>`}`;
 }
@@ -693,7 +716,7 @@ function allBox(d, free) {
   return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label>${dutyBox(free.map(s => s.id), d)}${allNote(free, d)}</section>
   ${S.cal.stands.filter(s => holds(s.id, d)).map(s => {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), ok = released(s.id, d), st = !(s.id in draft().status) ? x.status : statusOf(s.id) || x.auto, note = draft().note[s.id]?.v ?? noteOf(s.id, d)?.note;
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${ok && dutyLine(s.id, d)}<p class="pre" data-show="${s.id}" ${raw(note ? '' : 'hidden')}><b>Notiz:</b> <span>${note}</span></p>${dayEvents(x, evs, ups, true)}</section>`;
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${ok && dutyLine(s.id, d)}<p class="pre" data-show="${s.id}" ${raw(note ? '' : 'hidden')}><b>Beschreibung:</b> <span>${note}</span></p>${dayEvents(x, evs, ups, true)}</section>`;
   })}`;
 }
 function standBox(s, d) {
@@ -724,22 +747,22 @@ F.away = async f => {
 };
 A.unrange = d => { draft().ranges.splice(+d.id, 1); openDay(); };
 A.unaway = d => { const a = draft().away, v = d.all ? 'all' : 'day'; if (a[d.id] === v) delete a[d.id]; else a[d.id] = v; openDay(); };
-/* Notiz je Stand. */
+/* Beschreibung je Stand. */
 const noteNow = (id, d = S.day) => draft().note[id]?.v ?? (noteOf(id, d)?.note || '');
 const setNote = (id, v) => { const D = draft(), old = D.note[id]?.old ?? (noteOf(id, S.day)?.note || ''); if (v === old) delete D.note[id]; else D.note[id] = { v, old }; };
-/* Eine Notiz für alle freigegebenen Stände. Haben sie verschiedene, bleibt das Feld leer, bis jemand etwas schreibt. */
+/* Eine Beschreibung für alle freigegebenen Stände. Haben sie verschiedene, bleibt das Feld leer, bis jemand etwas schreibt. */
 function allNote(free, d) {
   const l = free.map(s => noteNow(s.id, d)), same = l.every(x => x === l[0]);
-  return h`<label>Notiz für alle Stände (nur intern)<textarea rows="5" maxlength="10000" data-note="all" ${!same && raw('data-mixed="1" placeholder="Die Stände haben verschiedene Notizen. Ein Text hier ersetzt sie."')}>${same ? l[0] : ''}</textarea></label>`;
+  return h`<label>Beschreibung für alle Stände (nur intern)<textarea rows="5" maxlength="10000" data-note="all" ${!same && raw('data-mixed="1" placeholder="Die Stände haben verschiedene Beschreibungen. Ein Text hier ersetzt sie."')}>${same ? l[0] : ''}</textarea></label>`;
 }
-const noteBox = (id, d) => { const n = noteOf(id, d); return h`<label>Notiz (nur intern)<textarea rows="5" maxlength="10000" data-note="${id}">${draft().note[id]?.v ?? n?.note}</textarea><small class="mut">${noteBy(n)}</small></label>`; };
+const noteBox = (id, d) => { const n = noteOf(id, d); return h`<label>Beschreibung (nur intern)<textarea rows="5" maxlength="10000" data-note="${id}">${draft().note[id]?.v ?? n?.note}</textarea><small class="mut">${noteBy(n)}</small></label>`; };
 /* Änderungen im Tagesfenster vormerken. Was wieder dem gespeicherten Stand entspricht, fällt heraus. */
 const keep = (part, id, v, saved) => { if (v === saved) delete draft()[part][id]; else draft()[part][id] = v; };
 dlg.addEventListener('input', ({ target: t }) => {
   const id = t.dataset.note || t.dataset.id, D = draft();
   if (id === 'all' && t.dataset.note) {
     const free = S.cal.stands.filter(s => released(s.id, S.day));
-    if (t.dataset.mixed) t.was ??= free.map(s => noteNow(s.id)); // wieder geleert: die einzelnen Notizen bleiben
+    if (t.dataset.mixed) t.was ??= free.map(s => noteNow(s.id)); // wieder geleert: die einzelnen Beschreibungen bleiben
     free.forEach((s, i) => { setNote(s.id, t.was && !t.value.trim() ? t.was[i] : t.value); const p = $(`[data-show="${s.id}"]`, dlg); if (p) { p.hidden = !noteNow(s.id); $('span', p).textContent = noteNow(s.id); } });
   } else if (t.dataset.note) setNote(+id, t.value);
   if (t.dataset.chg === 'seats') keep('seats', id, t.value, String(S.cal.days[id][S.day].extra || ''));
@@ -821,13 +844,13 @@ A.day = async d => {
   const jump = d.d.slice(0, 7) !== S.month, load = showDay(d.d);
   if (jump && mouse) { last.jump = load.catch(() => {}); guarded(() => load, null, []); } else await load; // Knopf nicht sperren, der zweite Klick soll ankommen
 };
-/* Ein Stand wurde auf frei gestellt: Notizen auf Wunsch gleich mit löschen. */
+/* Ein Stand wurde auf frei gestellt: Beschreibungen auf Wunsch gleich mit löschen. */
 async function dropNotes(l) {
   const name = n => S.cal.stands.find(s => s.id === n.stand_id)?.name, many = l.length > 1;
-  if (!await ask(many ? 'Notizen auch löschen?' : 'Notiz auch löschen?', l.map(n => `${name(n)}, ${short(n.date)}:\n${n.note}`).join('\n\n'), many ? 'Notizen löschen' : 'Notiz löschen', '', many ? 'Notizen behalten' : 'Notiz behalten')) return;
+  if (!await ask(many ? 'Beschreibungen auch löschen?' : 'Beschreibung auch löschen?', l.map(n => `${name(n)}, ${short(n.date)}:\n${n.note}`).join('\n\n'), many ? 'Beschreibungen löschen' : 'Beschreibung löschen', '', many ? 'Beschreibungen behalten' : 'Beschreibung behalten')) return;
   let kept = false;
   for (const n of l) kept = (await api('PUT', 'note', { date: n.date, stand: n.stand_id, note: '', old: n.note })).merged || kept;
-  toast(kept ? 'Eine Notiz wurde gerade geändert und deshalb behalten.' : many ? 'Notizen gelöscht' : 'Notiz gelöscht');
+  toast(kept ? 'Eine Beschreibung wurde gerade geändert und deshalb behalten.' : many ? 'Beschreibungen gelöscht' : 'Beschreibung gelöscht');
 }
 /* Im Termindialog sind alle Stände wählbar, auch nicht freigegebene. */
 const standLabel = (s, d) => s.name + (released(s.id, d) ? '' : ` (${WDL[wday(d)].toLowerCase()}s nicht freigegeben)`);
@@ -843,7 +866,7 @@ function eventForm(e) {
   <label>Stand<select name="stand">${S.cal.stands.map(s => h`<option value="${s.id}" ${raw(s.id === st ? 'selected' : '')}>${standLabel(s, from.slice(0, 10))}</option>`)}</select></label><label>Personen (freiwillig, zählt zur Belegung)<input name="persons" type="number" inputmode="numeric" min="0" max="999" step="1" value="${e?.persons || ''}"></label>
   ${[['Beginn', 's', from], ['Ende', 'e', to]].map(([n, k, v]) => h`<div class="two"><label>${n}${dateIn(k + 'd', v.slice(0, 10), n)}</label><label>Uhrzeit${timeIn(k + 't', v.slice(11, 16), n + ' Uhrzeit')}</label></div>`)}
   ${!e && h`<div class="two"><label>Wiederholen<select name="repeat"><option value="0">Nie</option><option value="1">Jede Woche</option><option value="2">Alle 2 Wochen</option><option value="4">Alle 4 Wochen</option></select></label><label>Bis einschließlich${dateIn('until', add(S.day, 84), 'Bis einschließlich')}</label></div>`}
-  ${respIn(e ? e.resp : dutyNow(st, day) ? null : S.me.id, 'name="resp"', st, from.slice(0, 10))}<label>Notiz (nur intern)<textarea name="note" rows="5" maxlength="2000">${e?.note}</textarea></label><div class="acts"><p class="err" role="alert"></p><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
+  ${respIn(e ? e.resp : dutyNow(st, day) ? null : S.me.id, 'name="resp"', st, from.slice(0, 10))}<label>Beschreibung (nur intern)<textarea name="note" rows="5" maxlength="2000">${e?.note}</textarea></label><div class="acts"><p class="err" role="alert"></p><button class="b p">Speichern</button><button type="button" class="b o" data-do="back">Abbrechen</button>${e && h`<button type="button" class="b o d2" data-do="delEvent" data-id="${e.id}">Löschen</button>`}</div></form>`);
 }
 A.newEvent = () => { leave(); eventForm(); };
 A.event = d => {
@@ -926,7 +949,7 @@ const readStands = () => { $$('[data-name]').forEach(e => { S.list[e.dataset.nam
 A.addStand = () => { readStands(); let n = S.list.length + 1; while (S.list.some(s => s.name === 'Stand ' + n)) n++; S.list.push({ name: 'Stand ' + n, active: true, capacity: 0 }); drawStands(); const e = $(`[data-name="${S.list.length - 1}"]`); e.focus(); e.select(); return saveStands(); };
 A.moveStand = d => { readStands(); const [x] = S.list.splice(+d.i, 1); S.list.splice(+d.i + +d.n, 0, x); drawStands(); return saveStands(); };
 const saveStands = () => autosave($('[data-form=stands]'));
-A.rmStand = async d => { readStands(); const s = S.list[d.i]; if (!S.list.some(x => x !== s && x.active)) { toast('Mindestens ein Stand muss aktiv sein.'); return; } if (s.id && !await ask(`${s.name} löschen?`, `Der Stand wird sofort gelöscht, ebenso alle Anfragen und Notizen dazu${s.events ? ` und ${count(s.events, 'Termin', 'Termine')}` : ''}. Zum Ausblenden genügt es, den Haken bei „Aktiv“ zu entfernen.`, 'Löschen')) return; if (s.id) S.gone.push(s.id); S.list.splice(S.list.indexOf(s), 1); drawStands(); return saveStands(); };
+A.rmStand = async d => { readStands(); const s = S.list[d.i]; if (!S.list.some(x => x !== s && x.active)) { toast('Mindestens ein Stand muss aktiv sein.'); return; } if (s.id && !await ask(`${s.name} löschen?`, `Der Stand wird sofort gelöscht, ebenso alle Anfragen und Beschreibungen dazu${s.events ? ` und ${count(s.events, 'Termin', 'Termine')}` : ''}. Zum Ausblenden genügt es, den Haken bei „Aktiv“ zu entfernen.`, 'Löschen')) return; if (s.id) S.gone.push(s.id); S.list.splice(S.list.indexOf(s), 1); drawStands(); return saveStands(); };
 F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands: S.list.map(({ id, name, active, capacity }) => ({ id, name, active, capacity })), confirm_delete: S.gone });
   const sent = [...S.list], d = await api('GET', 'admin/stands'), box = $('[data-form=booking]'); toast('Gespeichert');
   sent.forEach((s, i) => { s.id = d.stands[i]?.id; s.events = d.stands[i]?.events; }); S.gone = []; if (!box) return;
@@ -982,7 +1005,7 @@ V.benutzer = async () => {
   page(h`<div class="set"><section><h3>Benutzer</h3><div style="padding-top:12px">${l.map(u => h`<div class="tr"><div><b>${tag(u)}</b><br><small class="mut">${u.email}<br>${ROLES[u.role]} · 2FA ${u.totp ? 'aktiv' : 'aus'}${u.must_change && ' · Startpasswort noch nicht geändert'}<br>Letzter Login: ${u.last_login ? stamp(u.last_login) : 'noch nicht erfasst'}</small></div><div class="row wrap">${u.id !== S.me.id && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="password">Neues Passwort</button>${u.totp && h`<button class="b o s" data-do="user" data-id="${u.id}" data-a="totp">2FA zurücksetzen</button>`}`}<div class="row" style="gap:0"><button class="ic blue" data-do="editUser" data-id="${u.id}" aria-label="${u.name} bearbeiten" title="Bearbeiten">${icon('edit')}</button>${u.id !== S.me.id && h`<button class="ic red" data-do="user" data-id="${u.id}" data-a="del" aria-label="${u.name} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}</div></section>
   <section class="col"><div><h3>Benutzer anlegen</h3><p class="mut">${ROLEINFO}</p></div><form class="col" data-form="user"><label>Name<input name="name" required maxlength="80"></label><label>E-Mail<input name="email" type="email" required></label><label>Rolle${roleIn('user')}</label><p class="err" role="alert"></p><div><button class="b p">Anlegen</button></div></form></section></div>`);
 };
-const ROLEINFO = 'Betrachter sehen im Kalender, wie weit die Stände belegt sind, wer sie belegt hat und wer verantwortlich ist. Notizen und Kontaktdaten sehen sie nicht. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
+const ROLEINFO = 'Betrachter sehen im Kalender, wie weit die Stände belegt sind, wer sie belegt hat und wer verantwortlich ist. Beschreibungen und Kontaktdaten sehen sie nicht. Benutzer verwalten Termine und Anfragen. Administratoren verwalten zusätzlich Stände, Benutzer und System.';
 const roleIn = now => h`<select name="role">${Object.entries(ROLES).map(([k, n]) => h`<option value="${k}" ${raw(k === now ? 'selected' : '')}>${n}</option>`)}</select>`;
 const START = 'Gib es persönlich weiter. Beim ersten Anmelden muss ein eigenes Passwort gewählt werden.';
 A.editUser = d => {
@@ -991,7 +1014,7 @@ A.editUser = d => {
 };
 F.editUser = async f => {
   const d = formData(f), u = S.users.find(x => x.id === +f.dataset.id);
-  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} sieht dann nur noch den Kalender mit Belegung und Verantwortlichen, ohne Notizen. Verbundene Handys gleichen nicht mehr ab. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
+  if (d.role === 'viewer' && u.role !== 'viewer' && !await ask('Zum Betrachter machen?', `${u.name} sieht dann nur noch den Kalender mit Belegung und Verantwortlichen, ohne Beschreibungen. Verbundene Handys gleichen nicht mehr ab. Dienste und „Keine Zeit“ dieser Person ab heute werden ausgetragen, ihre Termine sind danach ohne verantwortliche Person.`, 'Ändern')) return;
   S.me = (await api('PUT', 'admin/users/' + u.id, d)).me; dlg.close(); await V.benutzer(); toast('Gespeichert');
 };
 F.user = async f => { const r = await api('POST', 'admin/users', formData(f)); await V.benutzer(); secret('Startpasswort', START, r.password); };
@@ -1062,7 +1085,7 @@ V.system = async () => {
   <label data-every="weekly">Wochentag<select name="weekday">${WDL.map((n, i) => h`<option value="${i}" ${raw(i === d.backup_weekday ? 'selected' : '')}>${n}</option>`)}</select></label><label data-every="monthly">Tag im Monat<input type="number" name="day" min="1" max="31" required value="${d.backup_day}"></label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><p class="mut">Nächstes Backup: <span id="bnext">${nextBackup()}</span><span data-every="monthly"><br>Gibt es den Tag in einem Monat nicht, läuft das Backup am letzten Tag des Monats.</span></p><p class="err" role="alert"></p></form>
   <form class="col" data-form="backupPw"><label>${d.backup_password ? 'Neues Backup-Passwort' : 'Backup-Passwort'}${pw(`type="password" name="password" required minlength="10" autocomplete="new-password"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b o">Passwort festlegen</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
   <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung', reset: ' · vor Zurücksetzen' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic red" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen" title="Löschen">${icon('trash')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
-  <section class="col"><div><h3>Farben und Texte im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an. Ein leeres Textfeld stellt den Standardtext wieder her.</p></div><form class="col" data-form="colors" data-auto><div class="clr"><b>Text</b><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`${k in STDN ? h`<label class="tx"><small class="mut">${STDN[k]}</small><input data-l="${k}" maxlength="24" value="${NAMES[k]}" placeholder="${STDN[k]}" aria-label="Text für ${STDN[k]}" autocomplete="off"></label>` : h`<span>${CNAMES[k]}</span>`}${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
+  <section class="col"><div><h3>Farben und Texte im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an. Ein leeres Textfeld stellt den Standardtext wieder her.</p></div><form class="col" data-form="colors" data-auto><div class="clr"><b>Text</b><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`${k in STDN ? h`<label class="tx"><small class="mut">${STDN[k]}</small><input data-l="${k}" maxlength="24" value="${S.cfg.labels?.[k] || ''}" placeholder="${STDN[k]}" aria-label="Text für ${STDN[k]}" autocomplete="off"></label>` : h`<span>${CNAMES[k]}</span>`}${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
   <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}${[8, 9, 10, 11].map(n => h`<div class="d closed ${n === 8 && 's'} ${n === 11 && 'e'}"><i></i><u class="vac ${n === 8 && 's'} ${n === 11 && 'e'}"></u><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
   <section class="col"><div><h3>Logo</h3><p class="mut">Es steht vor dem Namen und als Symbol im Browser-Tab. Am besten eignet sich ein PNG mit durchsichtigem Hintergrund, JPG und WebP gehen auch.</p></div>
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
@@ -1075,7 +1098,7 @@ V.system = async () => {
   <section class="col"><div><h3>Individuelle Termine</h3><p class="mut">Eingeschaltet können alle Benutzer über „Termin an diesem Tag“ eigene Termine anlegen. Ausgeschaltet ist das für alle ausgeblendet, auch für Administratoren, den ICS-Import und verbundene Handys. Vorhandene Termine bleiben und lassen sich weiter ändern oder löschen. Anfragen und Status sind nicht betroffen.</p></div><label class="chk"><input type="checkbox" data-do="ownOn" ${raw(d.own_events ? 'checked' : '')}>Benutzer können eigene Termine anlegen</label></section>
   <section class="col"><div><h3>Gästebuchung</h3><p class="mut">Eingeschaltet sehen Gäste den öffentlichen Kalender und können Termine anfragen. Ausgeschaltet erscheint dort nur die Anmeldung. Termine, Anfragen und schon verschickte Links bleiben erhalten. „Anfragen“ verschwindet dann aus dem Menü, sobald keine mehr offen ist.</p></div><label class="chk"><input type="checkbox" data-do="guestsOn" ${raw(d.guest_booking ? 'checked' : '')}>Öffentlicher Kalender und Anfragen für Gäste</label><div class="col" id="cancels" ${raw(d.guest_booking ? '' : 'hidden')}><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</div></section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy" data-auto><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte und abgesagte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p></form></section>
-  <section class="col"><div><h3>Kalender zurücksetzen</h3><p class="mut">Löscht alle Termine, Anfragen, Status, Notizen, Dienste, „Keine Zeit“ und Schließzeiten. Benutzer, Stände und Einstellungen bleiben.</p></div><div><button class="b o d2" data-do="reset">Zurücksetzen …</button></div></section></div>`);
+  <section class="col"><div><h3>Kalender zurücksetzen</h3><p class="mut">Löscht alle Termine, Anfragen, Status, Beschreibungen, Dienste, „Keine Zeit“ und Schließzeiten. Benutzer, Stände und Einstellungen bleiben.</p></div><div><button class="b o d2" data-do="reset">Zurücksetzen …</button></div></section></div>`);
   showEvery();
 };
 const showEvery = () => { const f = $('[data-form=backup]'); if (f) $$('[data-every]', f).forEach(e => { e.hidden = e.dataset.every !== f.elements.every.value; }); };
@@ -1087,7 +1110,7 @@ F.colors = async f => {
   const l = Object.fromEntries($$('[data-l]', f).map(e => [e.dataset.l, e.value.trim()]));
   if (Object.keys(STDN).some(k => (l[k] || STDN[k]) !== NAMES[k])) {
     S.cfg.labels = (await api('PUT', 'admin/labels', { labels: l })).labels; setNames(S.cfg.labels);
-    $$('[data-l]', f).forEach(e => { if (e !== document.activeElement) e.value = NAMES[e.dataset.l]; });
+    $$('[data-l]', f).forEach(e => { if (e !== document.activeElement) e.value = S.cfg.labels[e.dataset.l] || ''; });
   }
   const c = readColors(), same = JSON.stringify(c) === JSON.stringify(STD); await api('PUT', 'admin/colors', { colors: same ? null : c }); S.cfg.colors = same ? null : c; paint(document.documentElement, S.cfg.colors); toast('Gespeichert');
 };

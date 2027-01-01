@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.32.0
+- Kalender am Computer: je geöffnetem Stand eine eigene Zeile mit der verantwortlichen Person vor dem Status. Passt der Name nicht, bleibt die farbige Figur
+- Der schmale Balken für einen ausgebuchten Stand entfällt dort, der Stand zeigt stattdessen seinen Status
+- Steht die Maus auf einem Tag, erscheinen Beschreibungen und Termine in einem Popup
+- „Notiz“ heißt jetzt „Beschreibung“
+- Farben und Texte: Der ursprüngliche Text steht grau im leeren Feld
+- Lange Statustexte brechen im Kalenderfeld um
+
 ## 1.31.1
 - In der Statusauswahl steht nur noch „Automatisch“, ohne Zusatz in Klammern
 

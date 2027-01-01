@@ -844,7 +844,7 @@ def calendar():
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
     evs, asked = events.between(ids, begin, stop), request_ids(lo)
     duty = [{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()]
-    if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Notizen, Anfragen und Abwesenheiten
+    if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Beschreibungen, Anfragen und Abwesenheiten
         return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[], stands=stands,
                   hours=db.get("hours"), days=viewer_days(ids, first, count), events=[e | {"note": ""} for e in evs],
                   today=events.now().date().isoformat(), duty=duty, notes=[], open_requests=0, requests=[])
@@ -1036,7 +1036,7 @@ def coming(e):
 
 
 def free_notes(ids, day):
-    """Notizen der Stände, die jetzt frei sind. Die Oberfläche bietet an, sie zu löschen."""
+    """Beschreibungen der Stände, die jetzt frei sind. Die Oberfläche bietet an, sie zu löschen."""
     marks = ",".join("?" * len(ids))
     rows = db.all(f"SELECT stand_id, date, note FROM day_notes WHERE stand_id IN ({marks}) AND date=? ORDER BY stand_id", *ids, day)
     info = events.days(ids, dt.date.fromisoformat(day), 1) if rows else {}
@@ -1046,14 +1046,14 @@ def free_notes(ids, day):
 @app.put("/api/note")
 @need()
 def set_note():
-    """Notiz je Stand und Tag. Hat inzwischen jemand anderes geschrieben (old weicht ab), bleiben beide Fassungen
+    """Beschreibung je Stand und Tag. Hat inzwischen jemand anderes geschrieben (old weicht ab), bleiben beide Fassungen
     untereinander stehen."""
     d = body()
     sid, day, merged = stand(d.get("stand"))["id"], date(d.get("date")), False
-    note, allowed, day = text(d, "note", "Notiz", 10000, need=False), events.released(sid, day), day.isoformat()
+    note, allowed, day = text(d, "note", "Beschreibung", 10000, need=False), events.released(sid, day), day.isoformat()
     with db.tx():
         row = db.one("SELECT note FROM day_notes WHERE stand_id=? AND date=?", sid, day)
-        if not allowed and not row:  # vorhandene Notizen bleiben auch an nicht freigegebenen Tagen änderbar
+        if not allowed and not row:  # vorhandene Beschreibungen bleiben auch an nicht freigegebenen Tagen änderbar
             raise Err(NOT_RELEASED)
         now = row["note"] if row else ""
         if now and now != note and d.get("old", now) != now:
@@ -1175,7 +1175,7 @@ def add_event():
     d = body()
     s = stand(d.get("stand"))
     start, end = span(d)
-    title, note = text(d, "title", "Titel"), text(d, "note", "Notiz", 2000, need=False)
+    title, note = text(d, "title", "Titel"), text(d, "note", "Beschreibung", 2000, need=False)
     persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else 0
     repeat, until = d.get("repeat") or None, None
     if repeat:
@@ -1204,7 +1204,7 @@ def edit_event(eid):
         raise Err("Serien bitte in der Kalender-App ändern oder hier löschen und neu anlegen.")
     s = stand(d.get("stand"))
     start, end = span(d)
-    title, note = text(d, "title", "Titel"), split_link(text(d, "note", "Notiz", 2000, need=False))[0]
+    title, note = text(d, "title", "Titel"), split_link(text(d, "note", "Beschreibung", 2000, need=False))[0]
     with db.tx():
         resp = person(d["resp"], e["resp"]) if "resp" in d else e["resp"]
         moved = (resp, start.date(), end.date()) != (e["resp"], *(dt.date.fromisoformat(e[k][:10]) for k in ("start", "end")))
@@ -1215,7 +1215,7 @@ def edit_event(eid):
             raise Err(warn, 409, conflicts=[])
         persons = number(d, "persons", 0, 999, "Personen") if "persons" in d else e["persons"]
         if e["persons"] and persons and note == people(e["persons"]):
-            note = people(persons)  # Notiz aus der Anfrage, sie steht auch auf den Handys
+            note = people(persons)  # Beschreibung aus der Anfrage, sie steht auch auf den Handys
         note = "\n".join(x for x in (note, split_link(e["note"])[1]) if x)
         cal = events.build(title, note, start, end, old=e["ical"])
         db.run("UPDATE events SET persons=?, resp=? WHERE id=?", persons, resp, eid)
@@ -1676,7 +1676,7 @@ def save_holidays():
 
 
 # Nur die Kalenderdaten. Benutzer, Stände und Einstellungen bleiben.
-RESET = {"events": "Termine", "requests": "Anfragen", "day_status": "Status", "day_notes": "Notizen", "day_resp": "Dienste",
+RESET = {"events": "Termine", "requests": "Anfragen", "day_status": "Status", "day_notes": "Beschreibungen", "day_resp": "Dienste",
          "absences": "„Keine Zeit“", "closures": "Schließzeiten"}
 
 
