@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.29.3
+- Bei einem selbst gesetzten Status steht nur noch der Status selbst, zum Beispiel „Frei“, ohne „Von Hand“
+
 ## 1.29.2
 - Betrachter sehen im Kalender wieder, wer einen Stand belegt hat und wer verantwortlich ist. Notizen, Anfragen und Kontaktdaten bleiben gesperrt
 

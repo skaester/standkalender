@@ -623,7 +623,7 @@ function eventRow(e, edit) {
 function manualRow(x, id) {
   if (!x.manual || id && id in draft().status) return '';
   const u = byId(id && draft().mine[id] ? S.me.id : x.by), seats = x.manual === 'partial' && x.extra > 0;
-  return h`<div class="ev"><span><b>Ganzer Tag</b></span><i ${u && raw(`style="background:${esc(u.color)}"`)}></i><span><b>${seats ? 'Von Hand belegt' : `Von Hand auf „${NAMES[x.manual]}“ gesetzt`}</b>${seats && h`<br><small class="mut">${people(x.extra)}</small>`}${u ? h`<br>${tag(u)}` : id && h`<br><button type="button" class="lnk" data-do="mine" data-id="${id}">Mir zuordnen</button>`}</span></div>`;
+  return h`<div class="ev"><span><b>Ganzer Tag</b></span><i ${u && raw(`style="background:${esc(u.color)}"`)}></i><span><b>${NAMES[x.manual]}</b>${seats && h`<br><small class="mut">${people(x.extra)}</small>`}${u ? h`<br>${tag(u)}` : id && h`<br><button type="button" class="lnk" data-do="mine" data-id="${id}">Mir zuordnen</button>`}</span></div>`;
 }
 A.mine = d => { draft().mine[d.id] = true; openDay(); };
 /* Genau eine Person kümmert sich um den Termin und bekommt die Erinnerung. */
