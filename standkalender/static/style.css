@@ -163,3 +163,4 @@ main .cal,main .grid{touch-action:pan-y pinch-zoom}.pub,.main{overflow-x:clip}.d
 @media(max-width:900px){.hol{display:none}.feasts.small{display:block}}
 /* Feiertag: blaues Kreuz hinter der Zahl, für Gäste nur an geschlossenen Tagen */
 .fx{position:relative;z-index:0}.fx::before,.fx::after{content:"";position:absolute;z-index:-1;left:50%;top:50%;width:34px;height:4px;border-radius:2px;background:light-dark(#1f6feb,#5b9dff);opacity:.75;transform:translate(-50%,-50%) rotate(45deg);pointer-events:none}.fx::after{transform:translate(-50%,-50%) rotate(-45deg)}.d .fx::before,.d .fx::after{width:42px}
+.g .m u u.brim{background:#e5484d}

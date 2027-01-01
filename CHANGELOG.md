@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.26.2
+- Der Belegungsbalken im Kalender ist rot, wenn alle Plätze belegt sind
+
 ## 1.26.1
 - Feiertage sind mit einem blauen Kreuz hinter dem Datum markiert, im Gästekalender nur an geschlossenen Tagen
 
