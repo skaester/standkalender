@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.37.2
+- Behoben: Die Rahmen der Trainingstage im internen Kalender waren noch eckig
+
 ## 1.37.1
 - Interner Kalender: Die Rahmen der Trainingstage und des ausgewählten Tages haben runde Ecken
 - Der Inhalt der Tage hält Abstand zum Rahmen, auch wenn du ihn breiter einstellst

@@ -197,7 +197,7 @@ body:has(dialog[open]) #tip{display:none}
 .o-closed .d.closed:not(.past,.trd){color:var(--mut)}
 .o-training .k-tr:not(.trl){background:none;--kt:var(--ink)}.o-training .leg [data-k=training]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
 .o-youth .k-yt:not(.trl){background:none;--kt:var(--ink)}.o-youth .leg [data-k=youth]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
-.trd{position:relative}.trd:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both)::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:var(--ow);background:var(--k);pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.trd{position:relative}.trd:where(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both)::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:var(--ow);background:var(--k);pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 .o-training .both{background:linear-gradient(90deg,transparent 50%,var(--yt) 50%);--kt:var(--ink)}.o-youth .both{background:linear-gradient(90deg,var(--tr) 50%,transparent 50%)}.o-training.o-youth .both{background:none}
 /* Im Trainingsrahmen bekommt jeder Tag seinen eigenen, etwas kleineren Statuskreis. */
 .d:is(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both){--in:calc(var(--c) - 2*var(--ow) - 6px)}
