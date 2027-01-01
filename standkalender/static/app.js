@@ -1025,7 +1025,17 @@ F.week = async f => {
   });
   await (k === 'hours' ? api('PUT', 'admin/booking', { hours: days, hours_name: d.title }) : api('PUT', 'admin/training', { kind: k, days, name: d.title }));
   S.plans.names[k] = d.title.trim();
-  S.plans[k] = days; $('.dl', f.closest('details')).innerHTML = h`${dayLine(days)}`; S.cfg = await api('GET', 'public/config'); toast('Gespeichert');
+  S.plans[k] = days; $('.dl', f.closest('details')).innerHTML = h`${dayLine(days)}`; S.cfg = await api('GET', 'public/config');
+  // Ohne Training kann auch keines ausfallen: Der Server macht aus einem grauen Haken dann einen normalen.
+  if (k !== 'hours') {
+    const n = await api('GET', 'admin/stands'), subs = l => JSON.stringify(l.map(x => x.sub || [])), box = $('[data-form=week][data-k=hours]');
+    if (subs(n.hours) !== subs(S.plans.hours) && box) {
+      const on = WDL.flatMap((w, i) => n.stands.filter(s => s.active && S.plans.hours[i].open && (S.plans.hours[i].sub || []).includes(s.id) && !(n.hours[i].off || []).includes(s.id)).map(s => `${s.name} ist ${w.toLowerCase()}s wieder immer buchbar`));
+      S.plans.hours = n.hours; box.innerHTML = weekFields('hours', n.stands); copyLabel();
+      if (on.length) { toast(`Gespeichert. ${on.join(', ')}.`); return; }
+    }
+  }
+  toast('Gespeichert');
 };
 F.general = async f => {
   const d = formData(f);

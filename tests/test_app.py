@@ -1564,9 +1564,25 @@ def test_training_off_releases_stand():
     db.put("hours", week(False, [sid], sub=[sid]))  # Wochentag ganz ohne Buchung
     assert get() == ("closed", False)
     a.api("PUT", "admin/booking", {"hours": week(True, [1, sid], sub=[sid, 1, 99])})  # alle Stände grau, unbekannte fallen weg
-    assert db.get("hours")[0]["sub"] == [1, sid] and get() == ("full", True) and pub(day) == "closed"  # der Status von Hand gilt wieder
+    assert db.get("hours")[0]["sub"] == [1, sid] and get() == ("full", True) and pub(day) == "free"  # der Status von Hand gilt wieder, Stand 1 hat kein Training
     a.api("PUT", "admin/booking", {"hours": week(True, [1], sub=[sid])})  # angehakt geht vor
     assert "sub" not in db.get("hours")[0]
     a.api("PUT", "admin/booking", {"hours": week(True, [1, sid], sub=[1, sid])})
     a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Eins", "active": True}], "confirm_delete": [sid]})
     assert db.get("hours")[0]["sub"] == db.get("hours")[0]["off"] == [1]
+
+
+def test_grey_needs_training():
+    """Grauer Haken ohne Training an dem Wochentag: Der Stand ist normal buchbar."""
+    a, day = user(), monday()
+    week = lambda on, **more: [{"open": on and i == 0, "from": "14:00", "to": "18:00", "off": []} | more for i in range(7)]
+    grey = lambda: a.api("GET", "admin/stands")["hours"][0].get("sub", [])
+    a.api("PUT", "admin/training", {"kind": "youth", "days": week(True)})
+    a.api("PUT", "admin/booking", {"hours": week(True, off=[1], sub=[1])})
+    assert grey() == [1] and pub(day) == "closed"
+    for plan in (week(False), week(True, off=[1])):  # Tag abgewählt oder Stand abgewählt
+        a.api("PUT", "admin/training", {"kind": "youth", "days": plan})
+        assert grey() == [] and pub(day) == "free" and C().api("GET", "public/config")["hours"][0]["off"] == []
+        C().api("POST", "public/requests", req(day))
+    a.api("PUT", "admin/training", {"kind": "training", "days": week(True)})  # jetzt läuft dort das öffentliche Schießen
+    assert grey() == [1] and pub(day) == "closed"

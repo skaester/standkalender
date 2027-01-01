@@ -214,29 +214,40 @@ def between(stand_ids, first, last, skip=None):
     return sorted(out, key=lambda e: (e["start"], e["stand_id"]))
 
 
+def hours():
+    """Buchbare Wochentage. Ein Stand ist nur dann bedingt buchbar (sub), wenn dort an dem Wochentag Training geplant ist. Sonst
+    könnte nie etwas ausfallen, deshalb gilt er als normal buchbar."""
+    plans, out = [db.get(k) for k in TRAINING], []
+    for n, h in enumerate(db.get("hours")):
+        loose = {i for i in h.get("sub", ()) if not any(p[n]["open"] and i not in p[n]["off"] for p in plans)}
+        h = h | {x: [i for i in h[x] if i not in loose] for x in ("off", "sub") if x in h}
+        out.append(h if h.get("sub") else {k: v for k, v in h.items() if k != "sub"})
+    return out
+
+
 def day_hours(day):
-    h = db.get("hours")[day.weekday()]
+    h = hours()[day.weekday()]
     at = lambda s: dt.datetime.combine(day, dt.time.fromisoformat(s))
     return h["open"], at(h["from"]), at(h["to"])
 
 
 def released(sid, day):
     """Ob der Stand an diesem Tag freigegeben ist: laut Wochentag oder weil sein Training ausfällt."""
-    h = db.get("hours")[day.weekday()]
+    h = hours()[day.weekday()]
     return h["open"] and (sid not in h.get("off", ()) or (sid, day.isoformat()) in freed(day, day))
 
 
 def freed(first, last):
     """Stände, die an dem Wochentag nur ohne Training buchbar sind (sub) und deren Trainings an dem Tag alle abgesagt sind:
     {(stand_id, datum)}"""
-    gone, plans, hours = {}, {k: db.get(k) for k in TRAINING}, db.get("hours")
+    gone, plans, week = {}, {k: db.get(k) for k in TRAINING}, hours()
     for r in db.all("SELECT * FROM training_off WHERE date>=? AND date<=?", first.isoformat(), last.isoformat()):
         gone.setdefault((r["stand_id"], r["date"]), set()).add(r["kind"])
     out = set()
     for (sid, d), kinds in gone.items():
         n = dt.date.fromisoformat(d).weekday()
         planned = {k for k, p in plans.items() if p[n]["open"] and sid not in p[n]["off"]}
-        if sid in hours[n].get("sub", ()) and planned and planned <= kinds:
+        if sid in week[n].get("sub", ()) and planned and planned <= kinds:
             out.add((sid, d))
     return out
 
@@ -269,8 +280,8 @@ def days(stand_ids, first, count):
             (dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"]), e["persons"]))
     caps = {s["id"]: s["capacity"] for s in db.all("SELECT id, capacity FROM stands")}
     grid = [(first + dt.timedelta(days=i)) for i in range(count)]
-    hours = {d: day_hours(d) for d in grid}
-    off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
+    times = {d: day_hours(d) for d in grid}
+    off = [set(h.get("off", ())) for h in hours()]  # an diesem Wochentag nicht buchbare Stände
     shut, free = closures(grid[0], grid[-1]), freed(grid[0], grid[-1])
     feast = holidays.between(grid[0], grid[-1]) if db.get("holiday_close") else {}
     # Haben alle Benutzer "Keine Zeit" eingetragen, kann niemand den Stand betreuen.
@@ -280,7 +291,7 @@ def days(stand_ids, first, count):
     for sid in stand_ids:
         out[sid] = {}
         for d in grid:
-            is_open = hours[d][0] and (sid not in off[d.weekday()] or (sid, d.isoformat()) in free)
+            is_open = times[d][0] and (sid not in off[d.weekday()] or (sid, d.isoformat()) in free)
             midnight = dt.datetime.combine(d, dt.time())
             groups, persons = signups.get((sid, d.isoformat()), (0, 0))
             touched, used, cap = 0, persons, caps.get(sid, 0)

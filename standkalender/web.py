@@ -413,7 +413,7 @@ def guest_training():
 def public_config():
     today, booking = events.now().date(), db.get("guest_booking")
     guests = bool(booking or guest_training())
-    return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [],
+    return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=events.hours() if booking else [],
               hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
               first=first_day().isoformat(), colors=db.get("colors"), outline={"hatch": [], "join": True, "phone": True, "line": 2, "gap": 7} | db.get("outline"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
@@ -866,13 +866,13 @@ def calendar():
     duty = [{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()]
     if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Beschreibungen, Anfragen und Abwesenheiten
         return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[], stands=stands,
-                  hours=db.get("hours"), training=training, names=training_names(), days=viewer_days(days), events=[e | {"note": ""} for e in evs],
+                  hours=events.hours(), training=training, names=training_names(), days=viewer_days(days), events=[e | {"note": ""} for e in evs],
                   today=events.now().date().isoformat(), duty=duty, notes=[], open_requests=0, requests=[])
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
     return ok(own_events=db.get("own_events"), holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
-              hours=db.get("hours"), training=training, names=training_names(), days=days, events=evs, today=events.now().date().isoformat(),
+              hours=events.hours(), training=training, names=training_names(), days=days, events=evs, today=events.now().date().isoformat(),
               duty=duty,
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
@@ -1512,7 +1512,7 @@ def del_device(did):
 def admin_stands():
     return ok(stands=db.all("SELECT s.*, (SELECT count(*) FROM events e WHERE e.stand_id=s.id) events "
                             "FROM stands s ORDER BY position, id"), names=training_names(),
-              **{k: db.get(k) for k in ("org", "hours", "hours_name", "max_days", *events.TRAINING)})
+              hours=events.hours(), **{k: db.get(k) for k in ("org", "hours_name", "max_days", *events.TRAINING)})
 
 
 @app.put("/api/admin/stands")

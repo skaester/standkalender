@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.41.1
+- Ein grauer Haken wird wieder blau, wenn auf dem Stand an dem Wochentag kein Training mehr geplant ist. Bisher war der Stand dann nie buchbar
+
 ## 1.41.0
 - Buchbare Wochentage: Ein grauer Haken macht einen Stand nur an den Tagen buchbar, an denen sein Training ausfällt
 
