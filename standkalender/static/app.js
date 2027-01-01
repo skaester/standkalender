@@ -23,8 +23,10 @@ const PATHS = {
 };
 const icon = n => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${PATHS[n]}"/></svg>`);
 const noteIcon = raw('<svg viewBox="0 0 24 24" aria-hidden="true"><path class="nb" d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path class="nc" d="M21 14h-5a2 2 0 0 0-2 2v5z"/><path class="nl" d="M7.5 8.5h9M7.5 12.5h6"/></svg>');
-const NAMES = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', closed: 'Geschlossen' };
-const SHORT = { ...NAMES, partial: 'Teilweise' };
+const STDN = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', closed: 'Geschlossen' };
+/* Bezeichnungen der Status, unter „System“ änderbar. SHORT steht in den Kalenderfeldern. */
+const NAMES = { ...STDN }, SHORT = {};
+function setNames(l) { for (const k in STDN) { NAMES[k] = l?.[k] || STDN[k]; SHORT[k] = k === 'partial' && NAMES[k] === STDN[k] ? 'Teilweise' : NAMES[k]; } }
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 
@@ -293,14 +295,20 @@ function redraw(html) {
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
 /* Einstellbare Farben. Die Schrift darauf wird nach Kontrast gewählt. */
-const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db', vacation: '#e8730c' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a', vacation: '#ff9d45' } };
-const VARS = { free: 'free', partial: 'part', full: 'full', vacation: 'vac' };
-const CNAMES = { ...NAMES, vacation: 'Urlaub (Balken)' };
+const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db', closed: '#ffffff', vacation: '#e8730c' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a', closed: '#10191c', vacation: '#ff9d45' } }; // closed: Farbe des Hintergrunds, also nur ein Umriss
+const VARS = { free: 'free', partial: 'part', full: 'full', closed: 'cl', vacation: 'vac' };
+const CNAMES = { ...STDN, vacation: 'Urlaub (Balken)' };
 const color = (c, m, k) => c?.[m][k] || STD[m][k]; // ältere Einstellungen kennen den Urlaub noch nicht
 const lum = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((a, x, i) => a + x * [.2126, .7152, .0722][i], 0);
 const inkOn = c => (lum(c) + .05) / .061 > 1.05 / (lum(c) + .05) ? '#0b1a1e' : '#ffffff';
+/* Hat „Geschlossen“ eine eigene Farbe? Sonst bleibt es beim Umriss mit gedämpfter Schrift. */
+const ownClosed = c => ['light', 'dark'].some(m => color(c, m, 'closed') !== STD[m].closed);
+/* Alles, was sich aus der Konfiguration für das Aussehen ergibt. */
+function look() { const r = document.documentElement; setNames(S.cfg.labels); document.title = S.cfg.org; paint(r, S.cfg.colors); paintMark(r, S.cfg.holiday_mark); tabIcon(); }
 function paint(el, c) {
-  for (const [k, v] of Object.entries(VARS)) for (const [n, f] of [['', x => x], ['-t', inkOn]]) {
+  const own = (m, f, std) => { const v = color(c, m, 'closed'); return v === STD[m].closed ? std : f(v); };
+  for (const [n, f, std] of [['', x => x, 'transparent'], ['-t', inkOn, 'var(--ink)'], ['-m', inkOn, 'var(--mut)']]) el.style.setProperty('--cl' + n, `light-dark(${own('light', f, std)},${own('dark', f, std)})`);
+  for (const [k, v] of Object.entries(VARS).filter(([k]) => k !== 'closed')) for (const [n, f] of [['', x => x], ['-t', inkOn]]) {
     if (c) el.style.setProperty(`--${v}${n}`, `light-dark(${f(color(c, 'light', k))},${f(color(c, 'dark', k))})`); else el.style.removeProperty(`--${v}${n}`);
   }
 }
@@ -330,7 +338,7 @@ async function loadPublic() {
   const seq = ++S.seq, d = await api('GET', monthUrl());
   if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.month = d.month; drawPublic(); }
 }
-const mixName = l => l.length > 2 ? 'Einzelne Stände ausgebucht' : 'Ein Stand ausgebucht';
+const mixName = l => `${l.length > 2 ? 'Einzelne Stände' : 'Ein Stand'} ${NAMES.full === STDN.full ? 'ausgebucht' : `„${NAMES.full}“`}`;
 const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
 function drawPublic() {
   const c = S.cfg, days = grid(S.month), keep = $('#req') && formData($('#req'));
@@ -343,9 +351,9 @@ function drawPublic() {
     if (!shown) return h`<div class="d out"><span>${+s.slice(8)}</span></div>`;
     const same = n => { const o = days[n]; return o && o.slice(0, 7) === S.month && S.data[o] === st && (o < c.today) === (s < c.today); };
     const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel'].filter(Boolean).join(' ');
-    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}${S.feast[s] ? ', ' + esc(S.feast[s]) : ''}${S.vac.has(s) ? ', Urlaub' : ''}${S.mixed.has(s) ? ', ' + mixName(c.stands) : ''}">${st === 'closed' ? '' : '<i></i>'}${vac(s, i)}${S.mixed.has(s) ? '<u class="mix"></u>' : ''}<span${S.feast[s] && st === 'closed' ? ` class="${fx()}"` : ''}>${+s.slice(8)}</span></button>`);
+    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}${S.feast[s] ? ', ' + esc(S.feast[s]) : ''}${S.vac.has(s) ? ', Urlaub' : ''}${S.mixed.has(s) ? ', ' + mixName(c.stands) : ''}"><i></i>${vac(s, i)}${S.mixed.has(s) ? '<u class="mix"></u>' : ''}<span${S.feast[s] && st === 'closed' ? ` class="${fx()}"` : ''}>${+s.slice(8)}</span></button>`);
   });
-  redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal ${c.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<div class="wd">${w}</div>`)}${withWeeks(days, cells)}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full']].map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${feastList(S.feast)}${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>Geschlossen ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
+  redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal ${c.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<div class="wd">${w}</div>`)}${withWeeks(days, cells)}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full'], ownClosed(c.colors) && ['closed', 'cl']].filter(Boolean).map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${feastList(S.feast)}${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>${NAMES.closed} ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && (e.tagName !== 'SELECT' || [...e.options].some(o => o.value === v))) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
@@ -450,7 +458,7 @@ async function route() {
 addEventListener('hashchange', () => { if (S.me && !S.me.must_change) guarded(route, null, []); });
 /* Logo und Name führen zum Kalender mit dem heutigen Tag. Der Server sagt, welcher das ist. */
 A.home = async () => {
-  S.cfg = await api('GET', 'public/config'); S.day = S.cfg.today; S.month = S.day.slice(0, 7); scrollTo(0, 0);
+  S.cfg = await api('GET', 'public/config'); look(); S.day = S.cfg.today; S.month = S.day.slice(0, 7); scrollTo(0, 0);
   if (S.view === 'kalender') await route(); else location.hash = 'kalender';
 };
 const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
@@ -616,7 +624,7 @@ const holds = (id, d) => { const { evs, ups } = eventsOn(id, d); return released
 /* Ohne eigene Termine gibt es an nicht freigegebenen Tagen ohne Einträge nichts zu tun, sie sind dann nicht wählbar. */
 const idle = d => !S.cal.own_events && !S.cal.stands.some(s => holds(s.id, d));
 const shown = d => picked().filter(s => holds(s.id, d));
-const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? 'Geschlossen, kein buchbarer Wochentag.' : 'Geschlossen, der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
+const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? `${NAMES.closed}, kein buchbarer Wochentag.` : NAMES.closed + ', der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
 const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
 const reqLink = e => h`<a href="#anfragen/${e.request}">Anfrage öffnen</a>`;
 /* Terminzeile, im Fenster zum Antippen. Strich und Name zeigen, wer verantwortlich ist, klein darunter, wer eingetragen oder bestätigt hat. */
@@ -675,7 +683,7 @@ function dayPanel() {
   return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${S.cal.stands.some(s => released(s.id, d)) && h`<p class="mut">${S.cal.hours[wday(d)].from} Uhr - ${S.cal.hours[wday(d)].to} Uhr</p>`}</div>${dayTabs(d)}
   ${S.cal.own_events && h`<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`}
   ${asks.map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
-  ${!S.tab ? h`<p class="mut">Geschlossen, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
+  ${!S.tab ? h`<p class="mut">${NAMES.closed}, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
   ${awayBox(d)}`;
 }
 const statusOptions = now => Object.entries(NAMES).map(([k, n]) => h`<option value="${k}" ${raw(now === k ? 'selected' : '')}>${n}</option>`);
@@ -691,8 +699,8 @@ function allBox(d, free) {
 function standBox(s, d) {
   const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), now = statusOf(s.id);
   if (!released(s.id, d)) return h`<section class="stand"><div><h3>${s.name}</h3><p class="mut">An diesem Wochentag nicht freigegeben.</p></div>${noteOf(s.id, d) && noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
-  return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">Ausgebucht, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${statusOptions(now)}</select></label>
-  ${now === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${draft().seats[s.id] ?? (x.extra || '')}" placeholder="freiwillig"></label>${x.manual === now && x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „Ausgebucht“.</p>`}`}
+  return h`<section class="stand"><div><h3>${s.name}</h3>${x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen${(x.manual === 'full' || x.nobody) && `, davon ${x.real} angemeldet`}</p>`}${x.nobody && h`<p class="mut">${NAMES.full}, weil alle Benutzer keine Zeit haben.</p>`}</div><label>Status<select data-chg="status" data-id="${s.id}"><option value="">Automatisch (${NAMES[x.auto]}${x.closure && `: ${x.closure}`})</option>${statusOptions(now)}</select></label>
+  ${now === 'partial' && h`<label>Belegte Plätze (Personen, zusätzlich zu Anmeldungen)<input type="number" inputmode="numeric" min="0" max="9999" step="1" data-chg="seats" data-id="${s.id}" value="${draft().seats[s.id] ?? (x.extra || '')}" placeholder="freiwillig"></label>${x.manual === now && x.status === 'full' && !x.nobody && h`<p class="mut">Alle Plätze sind belegt, öffentlich steht der Tag auf „${NAMES.full}“.</p>`}`}
   ${dutyBox([s.id], d, s.id)}${manualRow(x, s.id)}${noteBox(s.id, d)}${dayEvents(x, evs, ups, true)}</section>`;
 }
 /* „Keine Zeit“: jeder für sich, Administratoren auch für andere. */
@@ -900,7 +908,7 @@ V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
   S.hours = d.hours;
-  page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als ausgebucht. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
+  page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als „${NAMES.full}“. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
   <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind.</p></div><form class="col" data-form="booking" data-auto>${bookingFields(d)}</form></section></div>`);
   drawStands(); copyLabel();
 };
@@ -1054,8 +1062,8 @@ V.system = async () => {
   <label data-every="weekly">Wochentag<select name="weekday">${WDL.map((n, i) => h`<option value="${i}" ${raw(i === d.backup_weekday ? 'selected' : '')}>${n}</option>`)}</select></label><label data-every="monthly">Tag im Monat<input type="number" name="day" min="1" max="31" required value="${d.backup_day}"></label><label>Backups behalten<input type="number" name="keep" min="1" max="365" required value="${d.backup_keep}"></label></div><p class="mut">Nächstes Backup: <span id="bnext">${nextBackup()}</span><span data-every="monthly"><br>Gibt es den Tag in einem Monat nicht, läuft das Backup am letzten Tag des Monats.</span></p><p class="err" role="alert"></p></form>
   <form class="col" data-form="backupPw"><label>${d.backup_password ? 'Neues Backup-Passwort' : 'Backup-Passwort'}${pw(`type="password" name="password" required minlength="10" autocomplete="new-password"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b o">Passwort festlegen</button><button type="button" class="b o" data-do="mkBackup">Jetzt sichern</button><button type="button" class="b o" data-do="restoreUp">Datei einspielen</button></div></form>
   <div class="tbl">${d.backups.length ? d.backups.map(b => { const t = b.name.match(/-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-(\w+))?/); return h`<div class="tr"><div>${t[3]}.${t[2]}.${t[1]}, ${t[4]}:${t[5]} Uhr<br><small class="mut">${Math.ceil(b.size / 1024).toLocaleString('de-DE')} KB${t[6] && { update: ' · vor Update', vorher: ' · vor Wiederherstellung', reset: ' · vor Zurücksetzen' }[t[6]]}</small></div><div class="row"><a class="b o s" style="color:inherit;text-decoration:none" href="/api/admin/backups/${b.name}">Laden</a><button class="b o s" data-do="restore" data-n="${b.name}">Einspielen</button><button class="ic red" data-do="rmBackup" data-n="${b.name}" aria-label="Backup löschen" title="Löschen">${icon('trash')}</button></div></div>`; }) : h`<p class="mut" style="padding:12px 0">Noch keine Backups.</p>`}</div></section>
-  <section class="col"><div><h3>Farben im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an.</p></div><form class="col" data-form="colors" data-auto><div class="clr"><span></span><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`<span>${CNAMES[k]}</span>${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
-  <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}${[8, 9, 10, 11].map(n => h`<div class="d closed"><u class="vac ${n === 8 && 's'} ${n === 11 && 'e'}"></u><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
+  <section class="col"><div><h3>Farben und Texte im Kalender</h3><p class="mut">Sie gelten für alle, öffentlich und intern. Die Schriftfarbe passt sich automatisch an. Ein leeres Textfeld stellt den Standardtext wieder her.</p></div><form class="col" data-form="colors" data-auto><div class="clr"><b>Text</b><b>Hell</b><b>Dunkel</b>${Object.keys(VARS).map(k => h`${k in STDN ? h`<label class="tx"><small class="mut">${STDN[k]}</small><input data-l="${k}" maxlength="24" value="${NAMES[k]}" placeholder="${STDN[k]}" aria-label="Text für ${STDN[k]}" autocomplete="off"></label>` : h`<span>${CNAMES[k]}</span>`}${['light', 'dark'].map(m => h`<input type="color" data-c="${m}.${k}" value="${color(S.cfg.colors, m, k)}" aria-label="${CNAMES[k]}, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}`)}</div>
+  <div class="two" id="prev">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}" aria-hidden="true"><div class="cal">${[['free', 's', 4], ['free', 'e', 5], ['partial', 's e', 6], ['full', 's e', 7]].map(([s, c, n]) => h`<div class="d ${s} ${c}"><i></i><span>${n}</span></div>`)}${[8, 9, 10, 11].map(n => h`<div class="d closed ${n === 8 && 's'} ${n === 11 && 'e'}"><i></i><u class="vac ${n === 8 && 's'} ${n === 11 && 'e'}"></u><span>${n}</span></div>`)}</div></div>`)}</div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="stdColors">Standardfarben</button></div></form></section>
   <section class="col"><div><h3>Logo</h3><p class="mut">Es steht vor dem Namen und als Symbol im Browser-Tab. Am besten eignet sich ein PNG mit durchsichtigem Hintergrund, JPG und WebP gehen auch.</p></div>
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden></section>
   <section class="col"><div><h3>E-Mail bei neuen Anfragen</h3><p class="mut">Neue Anfragen gehen nur an die Adressen in diesem Feld. Alle Empfänger können sie über die Knöpfe in der E-Mail bestätigen oder ablehnen, auch ohne Benutzerkonto. Trage deshalb nur persönliche Adressen ein. Ist für einen Termin niemand verantwortlich, werden diese Adressen 7 Tage vorher daran erinnert.</p></div>${!d.notify.length && h`<p class="note"><b>Kein Empfänger eingetragen.</b> Bei neuen Anfragen wird niemand per E-Mail benachrichtigt.</p>`}${d.mail_error && h`<p class="err">Letzter Versand fehlgeschlagen: ${d.mail_error}</p>`}
@@ -1075,7 +1083,14 @@ document.addEventListener('change', e => { if (e.target.name === 'every') showEv
 const readColors = () => { const c = { light: {}, dark: {} }; $$('[data-c]').forEach(e => { const [m, k] = e.dataset.c.split('.'); c[m][k] = e.value; }); return c; };
 document.addEventListener('input', e => { if (e.target.dataset?.c) paint($('#prev'), readColors()); });
 A.stdColors = () => { $$('[data-c]').forEach(e => { const [m, k] = e.dataset.c.split('.'); e.value = STD[m][k]; }); paint($('#prev'), STD); return autosave($('[data-form=colors]')); };
-F.colors = async () => { const c = readColors(), same = JSON.stringify(c) === JSON.stringify(STD); await api('PUT', 'admin/colors', { colors: same ? null : c }); S.cfg.colors = same ? null : c; paint(document.documentElement, S.cfg.colors); toast('Farben gespeichert'); };
+F.colors = async f => {
+  const l = Object.fromEntries($$('[data-l]', f).map(e => [e.dataset.l, e.value.trim()]));
+  if (Object.keys(STDN).some(k => (l[k] || STDN[k]) !== NAMES[k])) {
+    S.cfg.labels = (await api('PUT', 'admin/labels', { labels: l })).labels; setNames(S.cfg.labels);
+    $$('[data-l]', f).forEach(e => { if (e !== document.activeElement) e.value = NAMES[e.dataset.l]; });
+  }
+  const c = readColors(), same = JSON.stringify(c) === JSON.stringify(STD); await api('PUT', 'admin/colors', { colors: same ? null : c }); S.cfg.colors = same ? null : c; paint(document.documentElement, S.cfg.colors); toast('Gespeichert');
+};
 function updateBox(u) {
   const busy = u.pending || u.state === 'running';
   return h`<div>${kv('Installiert', u.installed)}${u.available && kv('Verfügbar', u.available)}${u.checked && kv('Zuletzt geprüft', stamp(u.checked))}${kv('Vor dem Update', 'Backup wird automatisch erstellt')}</div>
@@ -1118,7 +1133,7 @@ A.mkBackup = async () => { await api('POST', 'admin/backups'); toast('Backup ers
 A.rmBackup = async d => { if (await ask('Backup löschen?', d.n, 'Löschen')) { await api('DELETE', 'admin/backups/' + d.n); await V.system(); } };
 const restoreForm = n => open(h`<form class="col" data-form="restore" data-n="${n}"><h2>Backup einspielen</h2><p>Alle aktuellen Daten werden durch das Backup ersetzt. Der jetzige Stand wird vorher gesichert. Danach müssen sich alle neu anmelden.</p>${!n && h`<label>Backup-Datei<input type="file" name="file" accept=".skb" required></label>`}<label>Backup-Passwort (nur nötig, wenn es geändert wurde oder das Backup von einem anderen Server stammt)${pw(`type="password" name="password" autocomplete="off"`)}</label><p class="err" role="alert"></p><div class="row wrap"><button class="b p">Einspielen</button><button type="button" class="b o" data-do="close">Abbrechen</button></div></form>`);
 A.restore = d => restoreForm(d.n); A.restoreUp = () => restoreForm('');
-F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); paint(document.documentElement, S.cfg.colors); paintMark(document.documentElement, S.cfg.holiday_mark); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
+F.restore = async f => { const b = new FormData(); b.append('password', val(f, 'password')); if (f.dataset.n) b.append('name', f.dataset.n); else b.append('file', f.elements.file.files[0]); await api('POST', 'admin/restore', b); dlg.close(); S.me = null; S.cfg = await api('GET', 'public/config'); look(); login(); toast('Backup eingespielt. Bitte neu anmelden.'); };
 F.mail = async f => {
   const d = formData(f), had = S.sys.smtp.has_password;
   if (d.host.trim() && !d.sender.trim()) throw new ApiError({ error: 'Bitte ergänze die Absenderadresse.' }, 400);
@@ -1201,7 +1216,7 @@ async function refresh() {
     if (setup) {
       S.cfg = JSON.parse(cfg); seen.set('public/config', cfg);
       if (!S.me && !S.cfg.guests) { location.replace('/intern'); return; }
-      document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); paintMark(document.documentElement, S.cfg.holiday_mark); tabIcon();
+      look();
       if (!S.me && S.stand !== 'all' && !S.cfg.stands.some(s => s.id === S.stand)) S.stand = S.cfg.stands.length > 1 ? 'all' : S.cfg.stands[0].id;
     }
     const b = document.activeElement?.dataset || {}, key = b.do && `[data-do="${b.do}"]` + ['d', 'id', 'n'].filter(k => k in b).map(k => `[data-${k}="${b[k]}"]`).join(''), y = scrollY;
@@ -1220,7 +1235,7 @@ addEventListener('online', back);
 /* ---------- Start ---------- */
 (async () => {
   try { S.cfg = await api('GET', 'public/config'); } catch (e) { root.textContent = e.message; return; }
-  document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); paintMark(document.documentElement, S.cfg.holiday_mark); tabIcon(); S.month = S.cfg.today.slice(0, 7);
+  look(); S.month = S.cfg.today.slice(0, 7);
   if (location.pathname === '/anfrage') await decision();
   else if (location.pathname === '/absage') await guestCancel();
   else if (location.pathname === '/' && !S.cfg.guests) location.replace('/intern');

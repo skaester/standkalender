@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.31.0
+- Die Texte für Frei, Teilweise belegt, Ausgebucht und Geschlossen lassen sich unter „System → Farben und Texte im Kalender“ ändern
+- „Geschlossen“ kann eine eigene Farbe bekommen
+
 ## 1.30.1
 - Im Tagesfenster gibt es unter „Alle“ jetzt auch ein Notizfeld, das für alle freigegebenen Stände gilt
 

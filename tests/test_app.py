@@ -1411,3 +1411,27 @@ def test_background_refresh_does_not_extend_the_session():
     r = a.get(url, headers=head | {"X-Background": "1"})
     assert r.status_code == 200 and "Set-Cookie" not in r.headers
     assert a.get(url, headers=head).data == a.get(url, headers=head | {"X-Background": "1"}).data
+
+
+def test_status_names_and_closed_color():
+    a = user()
+    get = lambda: C().api("GET", "public/config")
+    assert get()["labels"] == {}
+    assert a.api("PUT", "admin/labels", {"labels": {"free": " Noch  Platz ", "partial": "", "full": "Ausgebucht", "closed": "Ruhetag"}})["labels"] == {"free": "Noch Platz", "closed": "Ruhetag"}
+    assert get()["labels"] == {"free": "Noch Platz", "closed": "Ruhetag"}
+    for bad in ("x", None, {"vacation": "x"}, {"free": 1}, {"free": "x" * 25}, {"free": "ausgebucht"}, {"free": "Zu", "closed": "zu"}):
+        a.api("PUT", "admin/labels", {"labels": bad}, 400)
+    user("u@example.org", "user").api("PUT", "admin/labels", {"labels": {}}, 403)
+    # Der eigene Text steht auch in Hinweisen vor dem Bestätigen
+    a.api("PUT", "admin/labels", {"labels": {"full": "Voll"}})
+    day = monday()
+    C().api("POST", "public/requests", req(day))
+    a.api("PUT", "day", {"date": str(day), "status": "full", "stands": [1]})
+    assert "„Voll“" in " ".join(a.api("GET", "requests")["requests"][0]["objections"])
+    a.api("PUT", "admin/labels", {"labels": {}})
+    assert get()["labels"] == {}
+    c = {m: {"free": "#112233", "partial": "#445566", "full": "#778899", "vacation": "#aabbcc", "closed": "#123456"} for m in ("light", "dark")}
+    a.api("PUT", "admin/colors", {"colors": c})
+    assert get()["colors"] == c
+    c["dark"]["closed"] = "red"
+    a.api("PUT", "admin/colors", {"colors": c}, 400)

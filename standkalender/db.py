@@ -40,6 +40,7 @@ DAY = {"open": True, "from": "09:00", "to": "19:00"}
 DEFAULTS = {
     "org": "Standkalender",
     "colors": None,  # None = Standardfarben aus style.css
+    "labels": {},  # eigene Bezeichnungen der Status, was fehlt, heißt wie in STATUS_NAMES
     "hours": [dict(DAY) for _ in range(7)],
     "max_days": 365,
     "retention_days": 30,

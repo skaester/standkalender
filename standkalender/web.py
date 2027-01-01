@@ -36,6 +36,7 @@ VERSION = (Path(__file__).parent.parent / "VERSION").read_text().strip()
 CONTROL = Path(os.environ.get("CONTROL_DIR", "/control"))
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 STATUS = ("free", "partial", "full", "closed")
+STATUS_NAMES = {"free": "Frei", "partial": "Teilweise belegt", "full": "Ausgebucht", "closed": "Geschlossen"}
 
 
 class Throttle:
@@ -402,7 +403,7 @@ def stands_public():
 def public_config():
     today, guests = events.now().date(), db.get("guest_booking")
     return ok(org=db.get("org"), guests=guests, stands=stands_public() if guests else [], hours=db.get("hours") if guests else [], today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -660,7 +661,7 @@ def cancel_do():
     start, end = (dt.datetime.fromisoformat(e[k]) for k in ("start", "end"))
     x = events.days([e["stand_id"]], start.date(), 1)[e["stand_id"]][start.date().isoformat()]
     text = f"Ein Gast hat einen bestätigten Termin selbst abgesagt.\n\n{when({'name': e['stand']}, start, end, r['persons'], e['signup'])}\n\n"
-    text += ("Der Tag steht im Kalender von Hand auf „Ausgebucht“. Ändere den Status, wenn die Plätze wieder angefragt werden sollen.\n"
+    text += (f"Der Tag steht im Kalender von Hand auf „{status_name('full')}“. Ändere den Status, wenn die Plätze wieder angefragt werden sollen.\n"
              if x["manual"] == "full" else "Der Termin ist aus dem Kalender entfernt.\n")
     if BASE_URL:
         text += f"\nKontaktdaten ansehen: {BASE_URL}/intern#anfragen\n"
@@ -686,7 +687,7 @@ def objections(r):
     if x["status"] == "closed":
         found.append("An diesem Tag ist der Stand geschlossen.")
     if x["manual"] == "full":
-        found.append("Der Tag ist auf „Ausgebucht“ gestellt, alle Plätze sind belegt.")
+        found.append(f"Der Tag ist auf „{status_name('full')}“ gestellt, alle Plätze sind belegt.")
     elif x["nobody"]:
         found.append("An diesem Tag haben alle Benutzer keine Zeit.")
     elif x["cap"] and x["used"] + r["persons"] > x["cap"]:
@@ -1793,13 +1794,36 @@ def save_logo(mode):
     return ok()
 
 
+def status_name(s):
+    return db.get("labels").get(s) or STATUS_NAMES[s]
+
+
+@app.put("/api/admin/labels")
+@need("admin")
+def save_labels():
+    d, out = body().get("labels"), {}
+    if not isinstance(d, dict) or set(d) - set(STATUS) or not all(isinstance(v, str) for v in d.values()):
+        raise Err("Ungültige Bezeichnung.")
+    for s, v in d.items():
+        v = " ".join(v.split())
+        if len(v) > 24:
+            raise Err(f"Die Bezeichnung für „{STATUS_NAMES[s]}“ darf höchstens 24 Zeichen lang sein.")
+        if v and v != STATUS_NAMES[s]:
+            out[s] = v
+    names = [out.get(s, STATUS_NAMES[s]).lower() for s in STATUS]
+    if len(set(names)) < len(names):
+        raise Err("Jeder Status braucht eine eigene Bezeichnung.")
+    db.put("labels", out)
+    return ok(labels=out)
+
+
 @app.put("/api/admin/colors")
 @need("admin")
 def save_colors():
     c = body().get("colors")
     if c is not None:
         try:
-            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation")} for m in ("light", "dark")}
+            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation", "closed") if s != "closed" or s in c[m]} for m in ("light", "dark")}
             assert all(re.fullmatch(r"#[0-9a-f]{6}", v) for m in c.values() for v in m.values())
         except (AssertionError, AttributeError, KeyError, TypeError):
             raise Err("Ungültige Farbe.") from None
