@@ -692,10 +692,10 @@ function standBox(s, d) {
 function awayBox(d) {
   const all = [byId(S.me.id), ...S.me.role === 'admin' ? crew().filter(u => u.id !== S.me.id) : []].filter(Boolean), off = awayOn(d).map(u => u.id);
   return h`<section class="stand"><h3>Keine Zeit</h3>${shut(d) ? h`<p class="mut">An diesem Tag ist geschlossen.</p>` : all.map(u => {
-    const r = runOn(u.id, d), me = u.id === S.me.id;
+    const r = runOn(u.id, d);
     const v = draft().away[u.id], out = (all, t) => h`<button class="b ${v === (all ? 'all' : 'day') ? 'p' : 'o'} s" data-do="unaway" data-id="${u.id}" ${all && raw('data-all="1"')} aria-pressed="${v === (all ? 'all' : 'day')}">${t}</button>`;
-    if (r && r.first !== r.last) return h`<div class="run"><p>${me ? h`<b>Du hast keine Zeit</b>` : tag(u)}<br>${span(r)}</p><div class="row wrap">${out(false, 'Nur diesen Tag austragen')}${out(true, 'Ganzen Zeitraum austragen')}</div></div>`;
-    return h`<label class="chk"><input type="checkbox" data-chg="away" data-id="${u.id}" ${raw(v ?? !!r ? 'checked' : '')}><span>${me ? 'Ich habe an diesem Tag keine Zeit' : tag(u)}</span></label>`;
+    if (r && r.first !== r.last) return h`<div class="run"><p>${tag(u)}<br>${span(r)}</p><div class="row wrap">${out(false, 'Nur diesen Tag austragen')}${out(true, 'Ganzen Zeitraum austragen')}</div></div>`;
+    return h`<label class="chk"><input type="checkbox" data-chg="away" data-id="${u.id}" ${raw(v ?? !!r ? 'checked' : '')}><span>${tag(u)}</span></label>`;
   })}
   ${S.me.role !== 'admin' && off.some(i => i !== S.me.id) && h`<p class="mut">Außerdem keine Zeit: ${awayOn(d).filter(u => u.id !== S.me.id).map(u => u.name).join(', ')}</p>`}
   ${draft().ranges.map((x, i) => h`<div class="run row sp"><p>${tag(byId(x.user))}<br>${span(x)} wird eingetragen</p><button class="ic red" data-do="unrange" data-id="${i}" title="Entfernen" aria-label="Zeitraum entfernen">${icon('trash')}</button></div>`)}

@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.29.4
+- Unter „Keine Zeit“ steht auch beim eigenen Haken der Name statt „Ich habe an diesem Tag keine Zeit“
+
 ## 1.29.3
 - Bei einem selbst gesetzten Status steht nur noch der Status selbst, zum Beispiel „Frei“, ohne „Von Hand“
 
