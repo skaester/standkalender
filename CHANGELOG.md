@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.31.1
+- In der Statusauswahl steht nur noch „Automatisch“, ohne Zusatz in Klammern
+
 ## 1.31.0
 - Die Texte für Frei, Teilweise belegt, Ausgebucht und Geschlossen lassen sich unter „System → Farben und Texte im Kalender“ ändern
 - „Geschlossen“ kann eine eigene Farbe bekommen
