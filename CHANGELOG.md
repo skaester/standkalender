@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.41.0
+- Buchbare Wochentage: Ein grauer Haken macht einen Stand nur an den Tagen buchbar, an denen sein Training ausfällt
+
 ## 1.40.0
 - Öffentliches Schießen und Jugendtraining lassen sich im Tagesfenster unter „Schießzeiten“ für einzelne Tage und Stände absagen
 - Gäste sehen die Absagen des Monats unter den Trainingszeiten

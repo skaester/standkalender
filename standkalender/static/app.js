@@ -615,14 +615,15 @@ A.apply = async () => {
     for (const u of new Set(Object.values(D.duty))) { // Stände derselben Person zusammen, dann kommt nur eine E-Mail
       const ids = Object.keys(D.duty).filter(id => D.duty[id] === u); await api('PUT', 'duty', { date, stands: ids.map(Number), user: +u || null }); ids.forEach(id => delete D.duty[id]);
     }
-    for (const k of Object.keys(KINDS)) for (const on of [true, false]) {
-      const keys = Object.keys(D.train).filter(x => x.startsWith(k + '-') && D.train[x] === on); if (!keys.length) continue;
-      await api('PUT', 'training-off', { date, kind: k, on, stands: keys.map(x => +x.split('-')[1]) }); keys.forEach(x => delete D.train[x]);
-    }
     for (const id of new Set([...Object.keys(D.status), ...Object.keys(D.seats), ...Object.keys(D.mine)])) {
       const x = S.cal.days[id][date], status = statusOf(id);
       if (id in D.status || D.mine[id] || status === 'partial') free.push(...(await api('PUT', 'day', { date, status: status || null, stands: [+id], ...status === 'partial' && { persons: Number(D.seats[id] ?? x.extra ?? 0) } })).notes);
       delete D.status[id]; delete D.seats[id]; delete D.mine[id];
+    }
+    // Nach dem Status, denn ein wieder stattfindendes Training kann die Freigabe beenden
+    for (const k of Object.keys(KINDS)) for (const on of [true, false]) {
+      const keys = Object.keys(D.train).filter(x => x.startsWith(k + '-') && D.train[x] === on); if (!keys.length) continue;
+      await api('PUT', 'training-off', { date, kind: k, on, stands: keys.map(x => +x.split('-')[1]) }); keys.forEach(x => delete D.train[x]);
     }
     for (const id of Object.keys(D.away)) { const v = D.away[id]; await api('PUT', 'absence', { date, on: v === true, whole: v === 'all', user: +id }); delete D.away[id]; }
     while (D.ranges.length) { const x = D.ranges[0]; await api('PUT', 'absence', { date: x.first, until: x.last, on: true, user: x.user }); D.ranges.shift(); }
@@ -665,8 +666,8 @@ function eventsOn(id, d) {
   const next = add(d, 1), all = S.cal.events.filter(e => e.stand_id === id && e.start < next && (e.end > d + 'T00:00' || e.start >= d));
   return { evs: all.filter(e => !e.signup), ups: all.filter(e => e.signup) };
 }
-/* Freigegeben sind Stände, die an dem Wochentag angehakt sind. Andere erscheinen nur, wenn dort etwas eingetragen ist. */
-const released = (id, d) => { const t = S.cal.hours[wday(d)]; return t.open && !(t.off || []).includes(id); };
+/* Freigegeben sind Stände, die an dem Wochentag angehakt sind oder deren Training ausfällt. Andere erscheinen nur, wenn dort etwas eingetragen ist. */
+const released = (id, d) => { const x = S.cal.days[id]?.[d]; if (x) return x.released; const t = S.cal.hours[wday(d)]; return t.open && !(t.off || []).includes(id); };
 const asksOn = (id, d) => S.cal.requests.filter(r => r.stand_id === id && r.start.slice(0, 10) === d);
 const holds = (id, d) => { const { evs, ups } = eventsOn(id, d); return released(id, d) || evs.length > 0 || ups.length > 0 || asksOn(id, d).length > 0 || !!noteOf(id, d); };
 /* Ohne eigene Termine gibt es an nicht freigegebenen Tagen ohne Einträge nichts zu tun, sie sind dann nicht wählbar. */
@@ -748,7 +749,8 @@ function allBox(d, free) {
 /* Aufklappbar. Haken weg: Das Training fällt an diesem Tag auf dem Stand aus. */
 function trainBox(st, d) {
   const l = plans(d, st, true), out = l.filter(t => t.out.length);
-  return l.length > 0 && h`<details class="tro" ${raw(S.trOpen ? 'open' : '')}><summary>Schießzeiten${out.length ? h`<small class="bad">${out.map(t => `${t.name} fällt aus${t.l.length ? `: ${t.out.map(s => s.name).join(', ')}` : ''}`).join(', ')}</small>` : h`<small class="mut">${l.map(t => t.name).join(', ')}</small>`}</summary><div>${l.map(t => h`<label class="chk"><input type="checkbox" data-chg="train" data-k="${t.k}" data-id="${st.length > 1 ? 'all' : st[0].id}" ${raw(t.l.length ? 'checked' : '')}><span>${t.name} findet statt<br><small class="mut">${t.from} bis ${t.to} Uhr</small></span></label>`)}</div></details>`;
+  const soon = S.cal.hours[wday(d)].open ? st.filter(s => !released(s.id, d) && (S.cal.hours[wday(d)].sub || []).includes(s.id) && out.some(t => t.out.includes(s)) && !l.some(t => t.l.includes(s))) : [];
+  return l.length > 0 && h`<details class="tro" ${raw(S.trOpen ? 'open' : '')}><summary>Schießzeiten${out.length ? h`<small class="bad">${out.map(t => `${t.name} fällt aus${t.l.length ? `: ${t.out.map(s => s.name).join(', ')}` : ''}`).join(', ')}</small>` : h`<small class="mut">${l.map(t => t.name).join(', ')}</small>`}</summary><div>${l.map(t => h`<label class="chk"><input type="checkbox" data-chg="train" data-k="${t.k}" data-id="${st.length > 1 ? 'all' : st[0].id}" ${raw(t.l.length ? 'checked' : '')}><span>${t.name} findet statt<br><small class="mut">${t.from} bis ${t.to} Uhr</small></span></label>`)}${soon.length > 0 && h`<small class="mut">Nach dem Speichern an diesem Tag buchbar: ${soon.map(s => s.name).join(', ')}</small>`}</div></details>`;
 }
 dlg.addEventListener('toggle', e => { if (e.target.matches('.tro')) S.trOpen = e.target.open; }, true);
 function standBox(s, d) {
@@ -969,13 +971,20 @@ V.staende = async () => {
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
   S.plans = { hours: d.hours, training: d.training, youth: d.youth, names: { ...d.names, hours: d.hours_name } };
   page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als „${NAMES.full}“. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form><form class="col" data-form="general" data-auto><label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p></form></section>
-  <section class="col">${fold('hours', 'Buchbare Wochentage', 'Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind.', d)}${Object.entries(KINDS).map(([k, x]) => fold(k, x.h, 'An diesen Tagen bekommt das Kästchen im Kalender eine eigene Farbe. Uhrzeit und Stände stehen unter dem Datum. Anfragen und Belegung ändern sich dadurch nicht.', d))}</section></div>`);
+  <section class="col">${fold('hours', 'Buchbare Wochentage', 'Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind. Ist an dem Wochentag Training geplant, macht ein zweiter Tipp den Haken grau: Der Stand ist dann nur buchbar, wenn das Training ausfällt.', d)}${Object.entries(KINDS).map(([k, x]) => fold(k, x.h, 'An diesen Tagen bekommt das Kästchen im Kalender eine eigene Farbe. Uhrzeit und Stände stehen unter dem Datum. Anfragen und Belegung ändern sich dadurch nicht.', d))}</section></div>`);
   drawStands(); copyLabel();
 };
 const dayLine = days => days.some(x => x.open) ? days.map((x, i) => x.open && h`<span>${WD[i]} ${x.from} bis ${x.to}</span>`) : h`<span>Keine Tage eingestellt</span>`;
 const fold = (k, title, text, d) => h`<details class="fo"><summary><b>${title}</b><span class="dl">${dayLine(S.plans[k])}</span></summary><div class="col"><p class="mut">${text}</p><form class="col" data-form="week" data-k="${k}" data-auto>${weekFields(k, d.stands)}</form></div></details>`;
-const weekFields = (k, stands) => { const act = stands.filter(s => s.active), days = S.plans[k]; return h`<div class="tx"><input name="title" value="${S.plans.names[k]}" placeholder="${KIND[k]}" aria-label="Name" title="Name im Kalender, Standard: ${KIND[k]}" maxlength="40" autocomplete="off"></div><div>${days.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}><span data-sn="${s.id}">${s.name}</span></label>`)}</div>`}</div>`)}</div>
+const weekFields = (k, stands) => { const act = stands.filter(s => s.active), days = S.plans[k]; return h`<div class="tx"><input name="title" value="${S.plans.names[k]}" placeholder="${KIND[k]}" aria-label="Name" title="Name im Kalender, Standard: ${KIND[k]}" maxlength="40" autocomplete="off"></div><div>${days.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')} ${raw((x.sub || []).includes(s.id) ? 'data-sub' : '')}><span><span data-sn="${s.id}">${s.name}</span><small class="mut">nur wenn Training ausfällt</small></span></label>`)}</div>`}</div>`)}</div>
   ${k === 'hours' && h`<div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, days.findIndex(x => x.open))}"></button></div>`}<p class="err" role="alert"></p>`; };
+/* Buchbare Stände haben drei Zustände: angehakt, grau (nur buchbar, wenn das Training ausfällt) und leer. Grau gibt es nur,
+   wo an dem Wochentag ein Training geplant ist. */
+document.addEventListener('input', ({ target: t }) => {
+  if (!t.dataset?.wd || t.form?.dataset.k !== 'hours') return;
+  const x = +t.value, busy = Object.keys(KINDS).some(k => { const p = S.plans[k][t.dataset.wd]; return p.open && !(p.off || []).includes(x); });
+  if ('sub' in t.dataset) { delete t.dataset.sub; t.checked = false; } else if (!t.checked && busy) t.dataset.sub = '';
+});
 // Eine Fehlermeldung darf nicht hinter einem zugeklappten Abschnitt verschwinden.
 document.addEventListener('toggle', e => { 
   const f = e.target; if (!f.matches?.('.fo') || f.open) return;
@@ -1009,9 +1018,10 @@ F.week = async f => {
   if (bad) throw new ApiError({ error: `${bad}: Das Ende muss nach dem Beginn liegen.` }, 400);
   const days = WDL.map((name, i) => {
     const all = $$(`[data-wd="${i}"]`, f), no = all.filter(x => !x.checked).map(x => +x.value);
-    if (d['o' + i] && all.length && no.length === all.length) throw new ApiError({ error: `${name}: Bitte mindestens einen Stand anhaken oder den Tag abwählen.` }, 400);
+    if (d['o' + i] && all.length && no.length === all.length && !all.some(x => 'sub' in x.dataset)) throw new ApiError({ error: `${name}: Bitte mindestens einen Stand anhaken oder den Tag abwählen.` }, 400);
     const off = [...(S.plans[k][i].off || []).filter(id => !all.some(x => +x.value === id)), ...no]; // Inaktive Stände behalten ihre Einstellung
-    return { open: d['o' + i], from: d['f' + i], to: d['t' + i], off };
+    const sub = [...(S.plans[k][i].sub || []).filter(id => !all.some(x => +x.value === id)), ...all.filter(x => 'sub' in x.dataset).map(x => +x.value)];
+    return { open: d['o' + i], from: d['f' + i], to: d['t' + i], off, ...sub.length && { sub } };
   });
   await (k === 'hours' ? api('PUT', 'admin/booking', { hours: days, hours_name: d.title }) : api('PUT', 'admin/training', { kind: k, days, name: d.title }));
   S.plans.names[k] = d.title.trim();

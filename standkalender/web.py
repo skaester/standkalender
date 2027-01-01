@@ -1542,7 +1542,7 @@ def save_stands():
                     db.run("DELETE FROM closures WHERE id=?", c["id"])
         # Nummern können neu vergeben werden, deshalb gelöschte Stände auch bei den Wochentagen austragen.
         for k in ("hours", *events.TRAINING):
-            db.put(k, [h | {"off": [i for i in h.get("off", ()) if i not in gone]} for h in db.get(k)])
+            db.put(k, [h | {x: [i for i in h.get(x, ()) if i not in gone] for x in ("off", "sub") if x == "off" or x in h} for h in db.get(k)])
         for i, (r, n, cap) in enumerate(zip(rows, names, caps)):
             if r.get("id") is None:
                 db.run("INSERT INTO stands(name, position, active, capacity) VALUES(?,?,?,?)", n, i, int(bool(r.get("active"))), cap or 0)
@@ -1600,7 +1600,7 @@ def kind_arg(d):
 
 
 def week_arg(hours):
-    """Sieben Wochentage mit Uhrzeit und den nicht angehakten Ständen."""
+    """Sieben Wochentage mit Uhrzeit und den nicht angehakten Ständen (off). Davon sind die in sub buchbar, wenn ihr Training ausfällt."""
     known = {s["id"] for s in db.all("SELECT id FROM stands")}
     try:
         assert len(hours) == 7
@@ -1609,6 +1609,8 @@ def week_arg(hours):
             a, b = (dt.time.fromisoformat(h[k]).strftime("%H:%M") for k in ("from", "to"))
             assert a < b
             clean.append({"open": h["open"] is True, "from": a, "to": b, "off": sorted(known & set(h.get("off") or []))})
+            if sub := sorted(set(clean[-1]["off"]) & set(h.get("sub") or [])):
+                clean[-1]["sub"] = sub
     except (AssertionError, KeyError, TypeError, ValueError):
         raise Err("Bitte die Zeiten prüfen. Das Ende muss nach dem Beginn liegen.") from None
     return clean

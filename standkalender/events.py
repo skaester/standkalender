@@ -221,9 +221,24 @@ def day_hours(day):
 
 
 def released(sid, day):
-    """Ob der Stand an diesem Wochentag freigegeben ist."""
+    """Ob der Stand an diesem Tag freigegeben ist: laut Wochentag oder weil sein Training ausfällt."""
     h = db.get("hours")[day.weekday()]
-    return h["open"] and sid not in h.get("off", ())
+    return h["open"] and (sid not in h.get("off", ()) or (sid, day.isoformat()) in freed(day, day))
+
+
+def freed(first, last):
+    """Stände, die an dem Wochentag nur ohne Training buchbar sind (sub) und deren Trainings an dem Tag alle abgesagt sind:
+    {(stand_id, datum)}"""
+    gone, plans, hours = {}, {k: db.get(k) for k in TRAINING}, db.get("hours")
+    for r in db.all("SELECT * FROM training_off WHERE date>=? AND date<=?", first.isoformat(), last.isoformat()):
+        gone.setdefault((r["stand_id"], r["date"]), set()).add(r["kind"])
+    out = set()
+    for (sid, d), kinds in gone.items():
+        n = dt.date.fromisoformat(d).weekday()
+        planned = {k for k, p in plans.items() if p[n]["open"] and sid not in p[n]["off"]}
+        if sid in hours[n].get("sub", ()) and planned and planned <= kinds:
+            out.add((sid, d))
+    return out
 
 
 def duties(first, last):
@@ -256,7 +271,7 @@ def days(stand_ids, first, count):
     grid = [(first + dt.timedelta(days=i)) for i in range(count)]
     hours = {d: day_hours(d) for d in grid}
     off = [set(h.get("off", ())) for h in db.get("hours")]  # an diesem Wochentag nicht buchbare Stände
-    shut = closures(grid[0], grid[-1])
+    shut, free = closures(grid[0], grid[-1]), freed(grid[0], grid[-1])
     feast = holidays.between(grid[0], grid[-1]) if db.get("holiday_close") else {}
     # Haben alle Benutzer "Keine Zeit" eingetragen, kann niemand den Stand betreuen.
     alone = {r["date"] for r in db.all("SELECT date FROM absences JOIN users u ON u.id=user_id AND u.role<>'viewer' WHERE date>=? AND date<=? "
@@ -265,7 +280,7 @@ def days(stand_ids, first, count):
     for sid in stand_ids:
         out[sid] = {}
         for d in grid:
-            is_open = hours[d][0] and sid not in off[d.weekday()]
+            is_open = hours[d][0] and (sid not in off[d.weekday()] or (sid, d.isoformat()) in free)
             midnight = dt.datetime.combine(d, dt.time())
             groups, persons = signups.get((sid, d.isoformat()), (0, 0))
             touched, used, cap = 0, persons, caps.get(sid, 0)
@@ -291,7 +306,7 @@ def days(stand_ids, first, count):
             nobody = nobody and status == "full" and man != "full"
             if man == "full" or nobody:  # ausgebucht heißt, dass alle Plätze vergeben sind
                 used = max(used, cap)
-            out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
+            out[sid][d.isoformat()] = {"status": status, "released": is_open, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
                                        "events": touched, "groups": groups, "persons": persons, "closure": closure, "holiday": holiday, "nobody": nobody, "by": by}
     return out
 

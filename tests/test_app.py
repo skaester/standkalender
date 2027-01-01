@@ -1532,3 +1532,41 @@ def test_training_off():
     assert got(a) == ([], [1, sid])
     a.api("PUT", "training-off", off | {"stands": [1, sid], "on": True})
     assert got(a) == ([1, sid], []) and not db.all("SELECT * FROM training_off")
+
+
+def test_training_off_releases_stand():
+    """Der Stand ist sonst nur für das Training da. Fällt es aus, ist er an diesem Tag buchbar."""
+    a, day = user(), monday()
+    db.run("INSERT INTO stands(name, active) VALUES('Zwei', 1)")
+    sid, iso, later = db.one("SELECT max(id) i FROM stands")["i"], day.isoformat(), (day + dt.timedelta(days=7)).isoformat()
+    week = lambda on, off, **sub: [{"open": on and i == 0, "from": "14:00", "to": "18:00", "off": off} | sub for i in range(7)]
+    db.put("hours", week(True, [sid]))
+    for kind in ("training", "youth"):
+        a.api("PUT", "admin/training", {"kind": kind, "days": week(True, [1])})
+    get = lambda d=iso: (lambda x: (x["status"], x["released"]))(a.api("GET", f"calendar?month={d[:7]}")["days"][str(sid)][d])
+    ask, off = req(day) | {"stand": sid}, lambda kind, on=False: a.api("PUT", "training-off", {"date": iso, "kind": kind, "stands": [sid], "on": on})
+    full = {"date": iso, "stands": [sid], "status": "full"}
+    off("training")
+    assert get() == ("closed", False)  # das Jugendtraining findet noch statt
+    C().api("POST", "public/requests", ask, 409)
+    a.api("PUT", "day", full, 400)
+    off("youth")
+    assert get() == ("closed", False)  # nur mit grauem Haken
+    a.api("PUT", "admin/booking", {"hours": week(True, [sid], sub=[sid])})
+    assert get() == ("free", True) and get(later) == ("closed", False)
+    assert str(sid) in C().api("GET", f"public/month?stand=all&month={iso[:7]}")["bookable"][iso]
+    C().api("POST", "public/requests", ask)
+    a.api("PUT", "day", full)
+    assert get() == ("full", True)
+    off("youth", True)
+    assert get() == ("closed", False)
+    off("youth")
+    db.put("hours", week(False, [sid], sub=[sid]))  # Wochentag ganz ohne Buchung
+    assert get() == ("closed", False)
+    a.api("PUT", "admin/booking", {"hours": week(True, [1, sid], sub=[sid, 1, 99])})  # alle Stände grau, unbekannte fallen weg
+    assert db.get("hours")[0]["sub"] == [1, sid] and get() == ("full", True) and pub(day) == "closed"  # der Status von Hand gilt wieder
+    a.api("PUT", "admin/booking", {"hours": week(True, [1], sub=[sid])})  # angehakt geht vor
+    assert "sub" not in db.get("hours")[0]
+    a.api("PUT", "admin/booking", {"hours": week(True, [1, sid], sub=[1, sid])})
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Eins", "active": True}], "confirm_delete": [sid]})
+    assert db.get("hours")[0]["sub"] == db.get("hours")[0]["off"] == [1]
