@@ -838,12 +838,14 @@ def test_guest_booking_switch():
     tok = tokens()["admin@example.org"][0]
     C().api("PUT", "admin/guest-booking", {"on": False}, code=401)
     a.api("PUT", "admin/guest-booking", {"on": False})
+    assert a.api("GET", "me")["me"]["open_requests"] == 1  # damit bleibt „Anfragen“ im Menü
     cfg = C().api("GET", "public/config")
     assert cfg["guests"] is False and cfg["stands"] == [] and cfg["hours"] == []
     C().api("GET", "public/month?stand=1", code=403)
     C().api("GET", "public/month?stand=all", code=403)
     C().api("POST", "public/requests", req(day), code=403)
     C().api("POST", "decision/confirm", {"token": tok})  # laufende Anfragen lassen sich weiter bearbeiten
+    assert a.api("GET", "me")["me"]["open_requests"] == 0
     assert a.api("GET", f"calendar?month={day:%Y-%m}")["events"]
     a.api("PUT", "admin/guest-booking", {"on": True})
     assert pub(day) == "partial"

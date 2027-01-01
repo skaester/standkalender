@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.25.0
+- Ein Tipp auf Logo oder Name führt im internen Bereich zum Kalender mit dem heutigen Tag
+- Ohne Gästebuchung sind „Absagen durch Gäste“ und der Menüpunkt „Anfragen“ ausgeblendet; er bleibt, solange noch eine Anfrage offen ist
+
 ## 1.24.0
 - Die Ansichten „2 Wochen“ und „Woche“ sind wieder entfernt, samt Menü und Startansicht; der interne Kalender zeigt den Monat
 

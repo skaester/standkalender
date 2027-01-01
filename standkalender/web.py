@@ -239,7 +239,8 @@ def login_session(user, login=False):
 
 def me(u):
     return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"], "totp": bool(u["totp_on"]),
-            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"])}
+            "must_change": bool(u["must_change"]), "recovery_left": len(json.loads(u["recovery"])), "remind": json.loads(u["remind"]),
+            "open_requests": db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"]}
 
 
 PALETTE = ("#3b82f6", "#e0529c", "#22a565", "#e8890c", "#8b5cf6", "#14a3b8", "#d94a3d", "#a3821a", "#64748b", "#b5388a")
