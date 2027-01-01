@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.28.0
+- „System“, „Stände“ und die Erinnerungen unter „Mein Konto“ speichern jede Änderung sofort, die Speichern-Knöpfe entfallen
+- Nur das Backup-Passwort wird weiter mit einem eigenen Knopf festgelegt
+- Rückfrage, bevor eine kürzere Löschfrist Daten löscht oder ein Stand gelöscht wird
+
 ## 1.27.1
 - Einheitliche Farbauswahl mit Farbfeldern für Feiertage, Benutzer und Kalenderfarben
 - Die Form „Strich“ ist jetzt ein Unterstrich unter der Zahl
