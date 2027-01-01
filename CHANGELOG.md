@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.38.0
+- Farben im Kalender: Neben „Nur Rand“ gibt es „Schraffiert“ mit schrägen Linien. Je Farbe gilt nur eins von beiden, und auf dem Handy lässt sich die Schraffur abschalten
+- Gästekalender: Gleicher Status an benachbarten Tagen wird auch über die Rahmen der Trainingstage hinweg verbunden, unter „Farben und Texte im Kalender“ abschaltbar
+- Steht ein Trainingstag auf „Nur Rand“ oder „Schraffiert“, sind alle Statusfelder im Gästekalender gleich groß
+
 ## 1.37.2
 - Behoben: Die Rahmen der Trainingstage im internen Kalender waren noch eckig
 
