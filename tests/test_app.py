@@ -1401,3 +1401,13 @@ def test_viewer_gets_no_mail(monkeypatch):
     with web.app.app_context():
         token = web.decision_token(r, "v@example.org")
     C().api("POST", "decision/confirm", {"token": token}, 404)
+
+
+def test_background_refresh_does_not_extend_the_session():
+    a = user()
+    head = {"X-Standkalender": "1"}
+    url = f"/api/calendar?month={monday():%Y-%m}"
+    assert "sk=" in a.get(url, headers=head).headers.get("Set-Cookie", "")
+    r = a.get(url, headers=head | {"X-Background": "1"})
+    assert r.status_code == 200 and "Set-Cookie" not in r.headers
+    assert a.get(url, headers=head).data == a.get(url, headers=head | {"X-Background": "1"}).data

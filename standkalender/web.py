@@ -80,6 +80,10 @@ class Sessions(SecureCookieSessionInterface):
         app.secret_key = db.get("secret")  # wechselt nach dem Einspielen eines Backups
         return super().get_signing_serializer(app)
 
+    def should_set_cookie(self, app, session):
+        # Die selbsttätige Aktualisierung zählt nicht als Nutzung, sonst liefe eine offene Seite nie ab.
+        return session.modified if request.headers.get("X-Background") else super().should_set_cookie(app, session)
+
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.session_interface = Sessions()

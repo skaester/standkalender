@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.30.0
+- Kalender, Dienste, Anfragen und der öffentliche Kalender aktualisieren sich selbst: sofort beim Zurückkehren in die App und sonst alle 30 Sekunden. Während einer Eingabe wird gewartet
+
 ## 1.29.5
 - Im Tagesfenster steht unter dem Datum die Schießzeit des Tages statt „Öffentlich sichtbar ist nur der Status.“
 

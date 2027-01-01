@@ -56,16 +56,22 @@ const range = e => e.start.slice(0, 10) === e.end.slice(0, 10) ? `${short(e.star
 const S = { cfg: null, me: null, month: '', stand: null, day: '', data: null, seq: 0 };
 
 class ApiError extends Error { constructor(d, code) { super(d.error || 'Der Server ist nicht erreichbar.'); this.data = d; this.code = code; } }
-async function api(method, url, body) {
+/* Antworten der Ansichten, die sich selbst aktualisieren. calls zählt alles, was die Person selbst auslöst. */
+const seen = new Map(); let calls = 0;
+async function api(method, url, body, quiet) {
+  if (!quiet) calls++;
   const opt = { method, headers: { 'X-Standkalender': '1' } };
   if (body instanceof FormData || body instanceof Blob) opt.body = body;
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
-  let r, d;
-  try { r = await fetch('/api/' + url, opt); d = await r.json(); } catch { throw new ApiError({}, 0); }
+  if (quiet) opt.headers['X-Background'] = '1';
+  let r, d, t;
+  try { r = await fetch('/api/' + url, opt); t = await r.text(); d = JSON.parse(t); } catch { throw new ApiError({}, 0); }
   if (!r.ok) {
     if (r.status === 401 && S.me) { S.me = null; dlg.close(); login(); }
     throw new ApiError(d, r.status);
   }
+  if (quiet) return t;
+  if (method === 'GET' && /^(public\/(config|month)|calendar|duties$|requests$)/.test(url)) { if (seen.size > 30) seen.clear(); seen.set(url, t); }
   return d;
 }
 
@@ -319,8 +325,9 @@ const head = (right = '') => h`<header class="top"><h1><a class="name" href="/">
 const foot = () => h`<footer class="foot"><button data-do="legal" data-k="privacy">Datenschutz</button>${S.cfg.imprint && h`<button data-do="legal" data-k="imprint">Impressum</button>`}</footer>`;
 A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' : 'Impressum'}</h2><div class="pre">${S.cfg[d.k]}</div><button class="b p" data-do="close">Schließen</button></div>`, true);
 
+const monthUrl = () => `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`;
 async function loadPublic() {
-  const seq = ++S.seq, d = await api('GET', `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`);
+  const seq = ++S.seq, d = await api('GET', monthUrl());
   if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.month = d.month; drawPublic(); }
 }
 const mixName = l => l.length > 2 ? 'Einzelne Stände ausgebucht' : 'Ein Stand ausgebucht';
@@ -1154,6 +1161,50 @@ F.privacy = async f => {
   S.sys = await api('GET', 'admin/system'); S.cfg = await api('GET', 'public/config'); if (!d.privacy.trim()) f.elements.privacy.value = S.sys.privacy_default; toast('Gespeichert');
 };
 document.addEventListener('change', e => { const f = e.target.form; if (f && 'auto' in f.dataset) autosave(f); });
+
+/* ---------- Selbsttätig aktualisieren ---------- */
+/* Beim Zurückkehren sofort, sonst alle 30 Sekunden. Neu gezeichnet wird nur, wenn sich wirklich etwas geändert hat.
+   Solange jemand etwas eingibt, ein Fenster offen ist oder ein Finger aufliegt, wird gewartet. */
+const EVERY = 30000;
+let checked = Date.now(), lastTouch = 0, held = false, checking = false;
+for (const t of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(t, e => { held = e.touches.length > 0; lastTouch = Date.now(); }, { capture: true, passive: true });
+document.addEventListener('pointerdown', () => { lastTouch = Date.now(); }, true);
+const LIVE = { kalender: () => 'calendar?month=' + S.month, dienste: () => 'duties', anfragen: () => 'requests' };
+function liveUrl() {
+  if (S.me) return !S.me.must_change && $('.app') ? LIVE[S.view]?.() : undefined;
+  return S.reload === loadPublic && $('.pub') ? monthUrl() : undefined;
+}
+function atRest() {
+  if (document.hidden || dlg.open || S.busy || held || Date.now() - lastTouch < 700 || $('.pub [role=status]')) return false;
+  if (document.activeElement?.matches('input,select,textarea')) return false;
+  return ![...$('#req')?.elements || []].some(e => e.matches('input:not([type=checkbox]),textarea') && e.value);
+}
+async function refresh() {
+  const url = liveUrl(); if (!url || checking || !atRest()) return;
+  checking = true; checked = Date.now();
+  try {
+    const n = calls, [cfg, now] = await Promise.all([api('GET', 'public/config', undefined, true), api('GET', url, undefined, true)]);
+    if (n !== calls || url !== liveUrl() || !atRest()) { checked = 0; return; } // inzwischen selbst etwas getan, gleich noch einmal
+    const setup = cfg !== seen.get('public/config');
+    if (!setup && now === seen.get(url)) return;
+    if (setup) {
+      S.cfg = JSON.parse(cfg); seen.set('public/config', cfg);
+      if (!S.me && !S.cfg.guests) { location.replace('/intern'); return; }
+      document.title = S.cfg.org; paint(document.documentElement, S.cfg.colors); paintMark(document.documentElement, S.cfg.holiday_mark); tabIcon();
+      if (!S.me && S.stand !== 'all' && !S.cfg.stands.some(s => s.id === S.stand)) S.stand = S.cfg.stands.length > 1 ? 'all' : S.cfg.stands[0].id;
+    }
+    const b = document.activeElement?.dataset || {}, key = b.do && `[data-do="${b.do}"]` + ['d', 'id', 'n'].filter(k => k in b).map(k => `[data-${k}="${b[k]}"]`).join(''), y = scrollY;
+    await (S.me ? V[S.view]() : loadPublic());
+    if (key && !dlg.open) $$(key).find(e => e.offsetParent)?.focus({ preventScroll: true });
+    if (!held) scrollTo(0, y);
+  } catch { /* ohne Verbindung beim nächsten Mal */ } finally { checking = false; }
+}
+setInterval(() => { if (Date.now() - checked >= EVERY) refresh(); }, 2000);
+const back = () => { checked = 0; refresh(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) back(); });
+addEventListener('pageshow', e => { if (e.persisted) back(); });
+addEventListener('focus', () => { if (Date.now() - checked > 3000) back(); });
+addEventListener('online', back);
 
 /* ---------- Start ---------- */
 (async () => {
