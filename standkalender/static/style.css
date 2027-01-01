@@ -233,3 +233,5 @@ body:has(dialog[open]) #tip{display:none}
 .g.trd:is(.o-training.h-training .k-tr,.o-youth.h-youth .k-yt,.o-training:is(.h-training,.h-youth) .both,.o-youth:is(.h-training,.h-youth) .both)::before{z-index:-1;padding:0;mask:none;border:var(--ow) solid transparent;border-radius:var(--gr);inset:1px;background:var(--f) padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
 .g.trd.both:is(.o-training:is(.h-training,.h-youth) .both,.o-youth:is(.h-training,.h-youth) .both)::before{background:var(--f1) left/50% 100% no-repeat padding-box,var(--f2) right/50% 100% no-repeat padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
 #phl[hidden]{display:none}
+/* Training, das an einem Tag ausfällt */
+.trx{color:var(--red);font-weight:600;margin-top:8px}.tro summary small{display:block;padding-left:18px;font-weight:600}.tro small.bad{color:var(--red)}.tro>div{display:grid;gap:12px;padding:10px 0 0 18px}.trg{border-left:3px solid var(--red);padding-left:12px}

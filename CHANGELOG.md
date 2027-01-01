@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.40.0
+- Öffentliches Schießen und Jugendtraining lassen sich im Tagesfenster unter „Schießzeiten“ für einzelne Tage und Stände absagen
+- Gäste sehen die Absagen des Monats unter den Trainingszeiten
+
 ## 1.39.0
 - Schraffur: Stärke und Abstand der Linien lassen sich einstellen, getrennt von der Stärke des Rands
 

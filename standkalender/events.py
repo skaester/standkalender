@@ -300,13 +300,15 @@ TRAINING = ("training", "youth")
 
 
 def training(kinds, days):
-    """Trainingstage zu einer Belegung aus days(): {art: {datum: {from, to, stands}}}. Im Urlaub und an freien Feiertagen entfallen sie."""
-    out = {}
+    """Trainingstage zu einer Belegung aus days(): {art: {datum: {from, to, stands, off}}}. Im Urlaub und an freien Feiertagen entfallen sie.
+    off sind Stände, auf denen das Training nur an diesem Tag abgesagt ist."""
+    out, span = {}, sorted(next(iter(days.values()), {}))
+    gone = {(r["kind"], r["date"], r["stand_id"]) for r in db.all("SELECT * FROM training_off WHERE date>=? AND date<=?", span[0], span[-1])} if span else set()
     for k in kinds:
         plan, out[k] = db.get(k), {}
         for d in next(iter(days.values()), {}):
             t = plan[dt.date.fromisoformat(d).weekday()]
             on = [i for i, x in days.items() if i not in t["off"] and not (x[d]["closure"] and x[d]["status"] == "closed")] if t["open"] else []
             if on:
-                out[k][d] = {"from": t["from"], "to": t["to"], "stands": on}
+                out[k][d] = {"from": t["from"], "to": t["to"], "stands": [i for i in on if (k, d, i) not in gone], "off": [i for i in on if (k, d, i) in gone]}
     return out

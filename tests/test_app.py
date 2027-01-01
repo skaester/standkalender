@@ -876,6 +876,7 @@ def test_migration_removes_views():
     for col in ("view_pc", "view_phone"):
         db.run(f"ALTER TABLE users ADD COLUMN {col} TEXT NOT NULL DEFAULT 'month'")
     db.run("ALTER TABLE users DROP COLUMN assign_mail")
+    db.run("DROP TABLE training_off")
     db.run("PRAGMA user_version=13")
     db.close()
     assert [r["name"] for r in db.all("PRAGMA table_info(users)")] == before
@@ -1138,6 +1139,7 @@ def test_reminder_series_and_migration(monkeypatch):
             db.run("DELETE FROM outbox")
     # Version 10 kannte nur die Person, die den Termin eingetragen hat
     db.run("DROP TABLE reminded")
+    db.run("DROP TABLE training_off")
     db.run("DROP TABLE day_resp")
     db.run("ALTER TABLE events DROP COLUMN resp")
     db.run("ALTER TABLE users DROP COLUMN remind")
@@ -1292,6 +1294,7 @@ def test_reset_calendar(monkeypatch):
     a.api("PUT", "day", {"date": str(day), "stands": [1], "status": "full"})
     a.api("PUT", "note", {"date": str(day), "stand": 1, "note": "Schlüssel", "old": ""})
     a.api("PUT", "duty", {"date": str(day), "stands": [1], "user": 1})
+    a.api("PUT", "training-off", {"date": str(day), "kind": "youth", "stands": [1], "on": False})
     a.api("PUT", "absence", {"date": str(day), "on": True})
     a.api("POST", "closures", {"first": str(day), "last": str(day), "title": "Ferien", "public": False, "stands": None})
     tables = list(web.RESET)
@@ -1450,7 +1453,7 @@ def test_training_days():
     a.api("PUT", "admin/training", {"kind": "training", "days": plan([1, 99])})
     a.api("PUT", "admin/training", {"kind": "youth", "days": plan()})
     got = month(a, "calendar?")["training"]
-    assert got["training"][iso] == {"from": "17:00", "to": "20:00", "stands": [sid]} and sorted(got["youth"][iso]["stands"]) == [1, sid]
+    assert got["training"][iso] == {"from": "17:00", "to": "20:00", "stands": [sid], "off": []} and sorted(got["youth"][iso]["stands"]) == [1, sid]
     assert pub(day) == "free"  # Trainingstage ändern den Status nicht
     g = month(C(), "public/month?stand=1&")
     assert g["training"]["training"] == {} and g["training_week"] == {"training": [], "youth": [{"day": 0, "from": "17:00", "to": "20:00", "stands": [1]}]}
@@ -1505,3 +1508,27 @@ def test_outline():
     assert C().api("GET", "public/config")["outline"] == {"on": ["free", "youth"], "width": 6, "vacation": 10, "hatch": ["full", "training"], "join": False, "phone": False, "line": 4, "gap": 14}
     db.put("outline", {"on": ["free"], "width": 2, "vacation": 4})  # Stand vor 1.38, etwa aus einem alten Backup
     assert C().api("GET", "public/config")["outline"] == {"on": ["free"], "width": 2, "vacation": 4, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7}
+
+
+def test_training_off():
+    a, b, v, day = user(), user("b@example.org", "user"), user("v@example.org", "viewer"), monday()
+    db.run("INSERT INTO stands(name, active) VALUES('Zwei', 1)")
+    sid, iso, later = db.one("SELECT max(id) i FROM stands")["i"], day.isoformat(), (day + dt.timedelta(days=7)).isoformat()
+    a.api("PUT", "admin/training", {"kind": "training", "days": [{"open": i == 0, "from": "17:00", "to": "20:00", "off": []} for i in range(7)]})
+    a.api("PUT", "admin/training", {"kind": "youth", "days": [{"open": i == 0, "from": "16:00", "to": "18:00", "off": []} for i in range(7)]})
+    got = lambda c, d=iso, kind="training", url="calendar?": (lambda x: (sorted(x["stands"]), sorted(x["off"])))(c.api("GET", url + f"month={d[:7]}")["training"][kind][d])
+    off = {"date": iso, "kind": "training", "stands": [1], "on": False}
+    v.api("PUT", "training-off", off, 403)
+    C().api("PUT", "training-off", off, 401)
+    for bad in ({"kind": "hours"}, {"on": 0}, {"stands": []}, {"date": "x"}):
+        b.api("PUT", "training-off", off | bad, 400)
+    b.api("PUT", "training-off", off)
+    b.api("PUT", "training-off", off)  # doppelt ist erlaubt
+    for c in (a, v):  # nur dieser Tag, dieser Stand und diese Art
+        assert got(c) == ([sid], [1]) and got(c, later) == ([1, sid], []) and got(c, kind="youth") == ([1, sid], [])
+    assert got(C(), url="public/month?stand=all&") == ([sid], [1]) and got(C(), url="public/month?stand=1&") == ([], [1])
+    assert pub(day) == "free"
+    a.api("PUT", "training-off", off | {"stands": [1, sid]})
+    assert got(a) == ([], [1, sid])
+    a.api("PUT", "training-off", off | {"stands": [1, sid], "on": True})
+    assert got(a) == ([1, sid], []) and not db.all("SELECT * FROM training_off")

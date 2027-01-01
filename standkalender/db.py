@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # Stand der ersten Version. Spätere Änderungen stehen nur in migrate().
 SCHEMA = """
@@ -172,6 +172,9 @@ def migrate():
             _conn.execute("DELETE FROM settings WHERE key='views'")
         if v < 15:  # E-Mail, wenn jemand anderes die Person als verantwortlich einträgt
             _conn.execute("ALTER TABLE users ADD COLUMN assign_mail INTEGER NOT NULL DEFAULT 1")
+        if v < 16:  # Training, das an einem Tag auf einem Stand ausfällt. kind: training oder youth
+            _conn.execute("CREATE TABLE training_off(stand_id INTEGER NOT NULL REFERENCES stands(id) ON DELETE CASCADE, date TEXT NOT NULL, "
+                          "kind TEXT NOT NULL, PRIMARY KEY(stand_id, date, kind))")
         _conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 

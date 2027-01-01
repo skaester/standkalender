@@ -923,6 +923,22 @@ def set_day():
     return ok(notes=free_notes(ids, day) if status in (None, "free") else [])
 
 
+@app.put("/api/training-off")
+@need()
+def set_training_off():
+    """Training an einem Tag auf einzelnen Ständen absagen (on=false) oder wieder stattfinden lassen."""
+    d = body()
+    ids, day = stand_ids(d), date(d.get("date")).isoformat()
+    if d.get("kind") not in events.TRAINING or not isinstance(d.get("on"), bool):
+        raise Err("Ungültige Auswahl.")
+    with db.tx():
+        for sid in ids:
+            db.run("DELETE FROM training_off WHERE stand_id=? AND date=? AND kind=?", sid, day, d["kind"])
+            if not d["on"]:
+                db.run("INSERT INTO training_off VALUES(?,?,?)", sid, day, d["kind"])
+    return ok()
+
+
 @app.put("/api/duty")
 @need()
 def set_duty():
@@ -1736,7 +1752,7 @@ def save_holidays():
 
 
 # Nur die Kalenderdaten. Benutzer, Stände und Einstellungen bleiben.
-RESET = {"events": "Termine", "requests": "Anfragen", "day_status": "Status", "day_notes": "Beschreibungen", "day_resp": "Dienste",
+RESET = {"events": "Termine", "requests": "Anfragen", "day_status": "Status", "day_notes": "Beschreibungen", "day_resp": "Dienste", "training_off": "Abgesagte Schießzeiten",
          "absences": "„Keine Zeit“", "closures": "Schließzeiten"}
 
 

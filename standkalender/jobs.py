@@ -161,6 +161,7 @@ def cleanup():
     db.run("DELETE FROM day_status WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     db.run("DELETE FROM day_notes WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     db.run("DELETE FROM day_resp WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
+    db.run("DELETE FROM training_off WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     db.run("DELETE FROM absences WHERE date<?", (events.now() - dt.timedelta(days=800)).strftime("%Y-%m-%d"))
     for e in db.all("SELECT * FROM events WHERE external=1 AND recurring=0 AND end<?", old):
         text = events.build("Externe Buchung", "", dt.datetime.fromisoformat(e["start"]),
