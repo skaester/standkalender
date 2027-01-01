@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.34.0
+- Seite „System“: Alle Abschnitte außer „Update“ lassen sich auf- und zuklappen. Zugeklappt steht dort kurz, was eingestellt ist, Warnungen bleiben sichtbar
+
 ## 1.33.0
 - Trainingstage für öffentliches Schießen und Jugendtraining: je Wochentag mit Uhrzeit und Ständen, einstellbar unter „Stände“
 - Trainingstage haben im Kalender ein farbiges Kästchen, am Computer, auf dem Handy und für Gäste. Die Farben stehen unter „System“
