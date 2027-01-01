@@ -682,10 +682,10 @@ const statusOptions = now => Object.entries(NAMES).map(([k, n]) => h`<option val
 /* Reiter „Alle“: ein Status für alle freigegebenen Stände, darunter die Übersicht. */
 function allBox(d, free) {
   const vals = new Set(free.map(s => statusOf(s.id))), now = vals.size === 1 ? [...vals][0] : '-';
-  return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label>${dutyBox(free.map(s => s.id), d)}</section>
+  return h`<section class="stand"><label>Status für alle Stände<select data-chg="allStatus">${now === '-' && h`<option value="-" selected>Unterschiedlich</option>`}<option value="" ${raw(now === '' ? 'selected' : '')}>Automatisch</option>${statusOptions(now)}</select></label>${dutyBox(free.map(s => s.id), d)}${allNote(free, d)}</section>
   ${S.cal.stands.filter(s => holds(s.id, d)).map(s => {
     const x = S.cal.days[s.id][d], { evs, ups } = eventsOn(s.id, d), ok = released(s.id, d), st = !(s.id in draft().status) ? x.status : statusOf(s.id) || x.auto, note = draft().note[s.id]?.v ?? noteOf(s.id, d)?.note;
-    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${ok && dutyLine(s.id, d)}${note && h`<p class="pre"><b>Notiz:</b> ${note}</p>`}${dayEvents(x, evs, ups, true)}</section>`;
+    return h`<section class="stand"><div class="row sp"><h3>${s.name}</h3><span class="badge st ${ok ? st : 'closed'}">${ok ? NAMES[st] : 'Nicht freigegeben'}</span></div>${ok && x.cap > 0 && h`<p class="mut">${x.used} von ${x.cap} Personen</p>`}${ok && dutyLine(s.id, d)}<p class="pre" data-show="${s.id}" ${raw(note ? '' : 'hidden')}><b>Notiz:</b> <span>${note}</span></p>${dayEvents(x, evs, ups, true)}</section>`;
   })}`;
 }
 function standBox(s, d) {
@@ -717,12 +717,23 @@ F.away = async f => {
 A.unrange = d => { draft().ranges.splice(+d.id, 1); openDay(); };
 A.unaway = d => { const a = draft().away, v = d.all ? 'all' : 'day'; if (a[d.id] === v) delete a[d.id]; else a[d.id] = v; openDay(); };
 /* Notiz je Stand. */
+const noteNow = (id, d = S.day) => draft().note[id]?.v ?? (noteOf(id, d)?.note || '');
+const setNote = (id, v) => { const D = draft(), old = D.note[id]?.old ?? (noteOf(id, S.day)?.note || ''); if (v === old) delete D.note[id]; else D.note[id] = { v, old }; };
+/* Eine Notiz für alle freigegebenen Stände. Haben sie verschiedene, bleibt das Feld leer, bis jemand etwas schreibt. */
+function allNote(free, d) {
+  const l = free.map(s => noteNow(s.id, d)), same = l.every(x => x === l[0]);
+  return h`<label>Notiz für alle Stände (nur intern)<textarea rows="5" maxlength="10000" data-note="all" ${!same && raw('data-mixed="1" placeholder="Die Stände haben verschiedene Notizen. Ein Text hier ersetzt sie."')}>${same ? l[0] : ''}</textarea></label>`;
+}
 const noteBox = (id, d) => { const n = noteOf(id, d); return h`<label>Notiz (nur intern)<textarea rows="5" maxlength="10000" data-note="${id}">${draft().note[id]?.v ?? n?.note}</textarea><small class="mut">${noteBy(n)}</small></label>`; };
 /* Änderungen im Tagesfenster vormerken. Was wieder dem gespeicherten Stand entspricht, fällt heraus. */
 const keep = (part, id, v, saved) => { if (v === saved) delete draft()[part][id]; else draft()[part][id] = v; };
 dlg.addEventListener('input', ({ target: t }) => {
   const id = t.dataset.note || t.dataset.id, D = draft();
-  if (t.dataset.note) { const old = D.note[id]?.old ?? (noteOf(+id, S.day)?.note || ''); if (t.value === old) delete D.note[id]; else D.note[id] = { v: t.value, old }; }
+  if (id === 'all' && t.dataset.note) {
+    const free = S.cal.stands.filter(s => released(s.id, S.day));
+    if (t.dataset.mixed) t.was ??= free.map(s => noteNow(s.id)); // wieder geleert: die einzelnen Notizen bleiben
+    free.forEach((s, i) => { setNote(s.id, t.was && !t.value.trim() ? t.was[i] : t.value); const p = $(`[data-show="${s.id}"]`, dlg); if (p) { p.hidden = !noteNow(s.id); $('span', p).textContent = noteNow(s.id); } });
+  } else if (t.dataset.note) setNote(+id, t.value);
   if (t.dataset.chg === 'seats') keep('seats', id, t.value, String(S.cal.days[id][S.day].extra || ''));
 });
 dlg.addEventListener('change', ({ target: t }) => {

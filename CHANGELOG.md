@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.30.1
+- Im Tagesfenster gibt es unter „Alle“ jetzt auch ein Notizfeld, das für alle freigegebenen Stände gilt
+
 ## 1.30.0
 - Kalender, Dienste, Anfragen und der öffentliche Kalender aktualisieren sich selbst: sofort beim Zurückkehren in die App und sonst alle 30 Sekunden. Während einer Eingabe wird gewartet
 
