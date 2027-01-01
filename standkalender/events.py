@@ -294,3 +294,19 @@ def days(stand_ids, first, count):
             out[sid][d.isoformat()] = {"status": status, "auto": auto, "manual": man, "extra": extra, "real": real, "used": used, "cap": cap,
                                        "events": touched, "groups": groups, "persons": persons, "closure": closure, "holiday": holiday, "nobody": nobody, "by": by}
     return out
+
+
+TRAINING = ("training", "youth")
+
+
+def training(kinds, days):
+    """Trainingstage zu einer Belegung aus days(): {art: {datum: {from, to, stands}}}. Im Urlaub und an freien Feiertagen entfallen sie."""
+    out = {}
+    for k in kinds:
+        plan, out[k] = db.get(k), {}
+        for d in next(iter(days.values()), {}):
+            t = plan[dt.date.fromisoformat(d).weekday()]
+            on = [i for i, x in days.items() if i not in t["off"] and not (x[d]["closure"] and x[d]["status"] == "closed")] if t["open"] else []
+            if on:
+                out[k][d] = {"from": t["from"], "to": t["to"], "stands": on}
+    return out

@@ -1435,3 +1435,46 @@ def test_status_names_and_closed_color():
     assert get()["colors"] == c
     c["dark"]["closed"] = "red"
     a.api("PUT", "admin/colors", {"colors": c}, 400)
+
+
+def test_training_days():
+    a, day = user(), monday()
+    db.run("INSERT INTO stands(name, active) VALUES('Zwei', 1)")
+    sid, iso = db.one("SELECT max(id) i FROM stands")["i"], day.isoformat()
+    plan = lambda off=(): [{"open": i == 0, "from": "17:00", "to": "20:00", "off": list(off)} for i in range(7)]
+    month = lambda c, url: c.api("GET", url + f"month={iso[:7]}")
+    assert C().api("GET", "public/month?stand=all")["training"] == {}
+    user("u@example.org", "user").api("PUT", "admin/training", {"kind": "youth", "days": plan()}, 403)
+    a.api("PUT", "admin/training", {"kind": "hours", "days": plan()}, 400)
+    a.api("PUT", "admin/training", {"kind": "youth", "days": [d | {"to": "16:00"} for d in plan()]}, 400)
+    a.api("PUT", "admin/training", {"kind": "training", "days": plan([1, 99])})
+    a.api("PUT", "admin/training", {"kind": "youth", "days": plan()})
+    got = month(a, "calendar?")["training"]
+    assert got["training"][iso] == {"from": "17:00", "to": "20:00", "stands": [sid]} and sorted(got["youth"][iso]["stands"]) == [1, sid]
+    assert pub(day) == "free"  # Trainingstage ändern den Status nicht
+    g = month(C(), "public/month?stand=1&")
+    assert g["training"]["training"] == {} and g["training_week"] == {"training": [], "youth": [{"day": 0, "from": "17:00", "to": "20:00", "stands": [1]}]}
+    # Nur was freigegeben ist, erreicht die Gäste.
+    a.api("PUT", "admin/guest-training", {"kind": "youth", "on": False})
+    g = month(C(), "public/month?stand=all&")
+    assert set(g["training"]) == set(g["training_week"]) == {"training"}
+    a.api("PUT", "admin/guest-booking", {"on": False})
+    cfg, g = C().api("GET", "public/config"), month(C(), "public/month?stand=all&")
+    assert cfg["guests"] is True and cfg["booking"] is False and len(cfg["stands"]) == 2 and cfg["hours"] == []
+    assert set(g["days"].values()) == {"closed"} and g["bookable"] == {} and g["training"]["training"][iso]
+    C().api("POST", "public/requests", req(day), 403)
+    a.api("PUT", "admin/guest-training", {"kind": "training", "on": False})
+    assert C().api("GET", "public/config")["guests"] is False
+    C().api("GET", "public/month?stand=all", code=403)
+    assert month(a, "calendar?")["training"]["youth"][iso]  # intern immer sichtbar
+    # Urlaub: Nur die übrigen Stände trainieren.
+    a.api("POST", "closures", {"title": "Ferien", "first": iso, "last": iso, "stands": [sid], "public": False})
+    got = month(a, "calendar?")["training"]
+    assert iso not in got["training"] and got["youth"][iso]["stands"] == [1]
+    # Gelöschte Stände verschwinden aus den Einstellungen.
+    a.api("PUT", "admin/stands", {"stands": [{"id": sid, "name": "Zwei", "active": True}], "confirm_delete": [1]})
+    assert db.get("training")[0]["off"] == []
+    # Name und Zeitraum lassen sich einzeln speichern.
+    hours = db.get("hours")
+    a.api("PUT", "admin/booking", {"org": "Neu", "max_days": 50})
+    assert db.get("org") == "Neu" and db.get("hours") == hours

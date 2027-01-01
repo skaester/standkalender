@@ -399,10 +399,17 @@ def stands_public():
     return db.all("SELECT id, name FROM stands WHERE active=1 ORDER BY position, id")
 
 
+def guest_training():
+    """Arten von Trainingstagen, die Gäste sehen dürfen und für die es Tage mit einem aktiven Stand gibt."""
+    ids = {s["id"] for s in stands_public()}
+    return [k for k in events.TRAINING if db.get(f"guest_{k}") and any(t["open"] and ids - set(t["off"]) for t in db.get(k))]
+
+
 @app.get("/api/public/config")
 def public_config():
-    today, guests = events.now().date(), db.get("guest_booking")
-    return ok(org=db.get("org"), guests=guests, stands=stands_public() if guests else [], hours=db.get("hours") if guests else [], today=today.isoformat(),
+    today, booking = events.now().date(), db.get("guest_booking")
+    guests = bool(booking or guest_training())
+    return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [], today=today.isoformat(),
               first=first_day().isoformat(), colors=db.get("colors"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
@@ -454,10 +461,12 @@ def guests_only():
 @app.get("/api/public/month")
 def public_month():
     """Status je Tag für einen Stand oder zusammengefasst für alle (stand=all)."""
-    guests_only()
+    booking, kinds = db.get("guest_booking"), guest_training()
+    if not kinds:
+        guests_only()
     names = {s["id"]: s["name"] for s in stands_public()}
     ids = list(names) if request.args.get("stand") == "all" else [stand(request.args.get("stand", type=int), active=True)["id"]]
-    month = request.args.get("month") or next_month(ids)
+    month = request.args.get("month") or (next_month(ids) if booking else events.now().date().isoformat()[:7])
     first, count = month_arg(month)
     # Bewusst nur der Status: keine Zeiten, keine Titel, keine Auslastung.
     shut = [c | {"on": [i for i in ids if c["stands"] is None or i in c["stands"]]}
@@ -473,7 +482,12 @@ def public_month():
             vacation.append(d)
         bookable[d] = {i: v for i, v in each.items() if v in ("free", "partial")}
     shown = {d: n for d, n in holidays.between(first, first + dt.timedelta(days=count - 1)).items() if d[:7] == month}
+    if not booking:  # nur Trainingstage freigegeben, dann verlässt auch kein Status den Server
+        days, mixed, bookable = dict.fromkeys(days, "closed"), [], {}
+    week = {k: [{"day": n, "from": t["from"], "to": t["to"], "stands": on} for n, t in enumerate(db.get(k))
+                if t["open"] and (on := [i for i in ids if i not in t["off"]])] for k in kinds}
     return ok(month=month, holidays=shown, days=days, vacation=vacation, mixed=mixed, bookable=bookable,
+              training=events.training(kinds, by_stand), training_week=week,
               closures=[{k: c[k] for k in ("first", "last", "title")}
                         | {"stands": [] if len(c["on"]) == len(ids) else [names[i] for i in c["on"]]} for c in shut if c["on"]])
 
@@ -842,28 +856,29 @@ def calendar():
     begin, stop = (dt.datetime.combine(first + dt.timedelta(days=n), dt.time()) for n in (0, count))
     ids = [s["id"] for s in stands]
     lo, hi = first.isoformat(), (first + dt.timedelta(days=count - 1)).isoformat()
-    evs, asked = events.between(ids, begin, stop), request_ids(lo)
+    evs, asked, days = events.between(ids, begin, stop), request_ids(lo), events.days(ids, first, count)
+    training = events.training(events.TRAINING, days)
     duty = [{"stand_id": s, "date": d, "user_id": u} for (s, d), u in events.duties(first, first + dt.timedelta(days=count - 1)).items()]
     if g.user["role"] == "viewer":  # wer belegt hat und wer verantwortlich ist, aber keine Beschreibungen, Anfragen und Abwesenheiten
         return ok(own_events=False, holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[], stands=stands,
-                  hours=db.get("hours"), days=viewer_days(ids, first, count), events=[e | {"note": ""} for e in evs],
+                  hours=db.get("hours"), training=training, days=viewer_days(days), events=[e | {"note": ""} for e in evs],
                   today=events.now().date().isoformat(), duty=duty, notes=[], open_requests=0, requests=[])
     for e in evs:
         e["note"] = split_link(e["note"])[0]
         e["request"] = asked.get(e["id"])
     return ok(own_events=db.get("own_events"), holidays=holidays.between(first, first + dt.timedelta(days=count - 1)), users=team(), away=[r for r in absence_runs() if r["last"] >= lo and r["first"] <= hi], stands=stands,
-              hours=db.get("hours"), days=events.days(ids, first, count), events=evs, today=events.now().date().isoformat(),
+              hours=db.get("hours"), training=training, days=days, events=evs, today=events.now().date().isoformat(),
               duty=duty,
               notes=db.all("SELECT * FROM day_notes WHERE date>=? AND date<=?", lo, hi),
               open_requests=db.one("SELECT count(*) n FROM requests WHERE status='open'")["n"],
               requests=request_rows("r.status='open' AND r.start>=? AND r.start<?", lo, stop.date().isoformat()))
 
 
-def viewer_days(ids, first, count):
+def viewer_days(all_days):
     """Tage für Betrachter: ohne interne Bezeichnungen von Schließzeiten und ohne Hinweis auf Abwesenheiten."""
     public = {c["title"] for c in db.all("SELECT title FROM closures WHERE public=1")}
     return {sid: {d: x | {"nobody": False, "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")}
-                  for d, x in days.items()} for sid, days in events.days(ids, first, count).items()}
+                  for d, x in days.items()} for sid, days in all_days.items()}
 
 
 def request_ids(since):
@@ -1476,7 +1491,7 @@ def del_device(did):
 def admin_stands():
     return ok(stands=db.all("SELECT s.*, (SELECT count(*) FROM events e WHERE e.stand_id=s.id) events "
                             "FROM stands s ORDER BY position, id"),
-              **{k: db.get(k) for k in ("org", "hours", "max_days")})
+              **{k: db.get(k) for k in ("org", "hours", "max_days", *events.TRAINING)})
 
 
 @app.put("/api/admin/stands")
@@ -1505,7 +1520,8 @@ def save_stands():
                 else:  # Eine leere Liste darf nicht zu "alle Stände" werden.
                     db.run("DELETE FROM closures WHERE id=?", c["id"])
         # Nummern können neu vergeben werden, deshalb gelöschte Stände auch bei den Wochentagen austragen.
-        db.put("hours", [h | {"off": [i for i in h.get("off", ()) if i not in gone]} for h in db.get("hours")])
+        for k in ("hours", *events.TRAINING):
+            db.put(k, [h | {"off": [i for i in h.get("off", ()) if i not in gone]} for h in db.get(k)])
         for i, (r, n, cap) in enumerate(zip(rows, names, caps)):
             if r.get("id") is None:
                 db.run("INSERT INTO stands(name, position, active, capacity) VALUES(?,?,?,?)", n, i, int(bool(r.get("active"))), cap or 0)
@@ -1519,9 +1535,45 @@ def save_stands():
 @app.put("/api/admin/booking")
 @need("admin")
 def save_booking():
+    """Übernimmt nur, was mitgeschickt wird."""
+    d, new = body(), {}
+    if "org" in d:
+        new["org"] = text(d, "org", "Name", 80)
+    if "max_days" in d:
+        new["max_days"] = number(d, "max_days", 1, 1095, "Tage im Voraus")
+    if "hours" in d:
+        new["hours"] = week_arg(d["hours"])
+    with db.tx():
+        for k, v in new.items():
+            db.put(k, v)
+    return ok()
+
+
+@app.put("/api/admin/training")
+@need("admin")
+def save_training():
     d = body()
-    org, days = text(d, "org", "Name", 80), number(d, "max_days", 1, 1095, "Tage im Voraus")
-    hours, known = d.get("hours"), {s["id"] for s in db.all("SELECT id FROM stands")}
+    db.put(kind_arg(d), week_arg(d.get("days")))
+    return ok()
+
+
+@app.put("/api/admin/guest-training")
+@need("admin")
+def save_guest_training():
+    d = body()
+    db.put("guest_" + kind_arg(d), d.get("on") is True)
+    return ok()
+
+
+def kind_arg(d):
+    if d.get("kind") not in events.TRAINING:
+        raise Err("Unbekannte Art von Trainingstagen.")
+    return d["kind"]
+
+
+def week_arg(hours):
+    """Sieben Wochentage mit Uhrzeit und den nicht angehakten Ständen."""
+    known = {s["id"] for s in db.all("SELECT id FROM stands")}
     try:
         assert len(hours) == 7
         clean = []
@@ -1530,12 +1582,8 @@ def save_booking():
             assert a < b
             clean.append({"open": h["open"] is True, "from": a, "to": b, "off": sorted(known & set(h.get("off") or []))})
     except (AssertionError, KeyError, TypeError, ValueError):
-        raise Err("Bitte die Öffnungszeiten prüfen. Das Ende muss nach dem Beginn liegen.") from None
-    with db.tx():
-        db.put("org", org)
-        db.put("max_days", days)
-        db.put("hours", clean)
-    return ok()
+        raise Err("Bitte die Zeiten prüfen. Das Ende muss nach dem Beginn liegen.") from None
+    return clean
 
 
 @app.get("/api/admin/users")
@@ -1626,7 +1674,7 @@ def system():
               users=[u["email"] for u in db.all("SELECT email FROM users ORDER BY email")], backups=backup.listing(),
               backup_password=backup.key()["user"], privacy_default=default_privacy(), update=update_state(),
               **{k: db.get(k) for k in ("mail_error", "backup_error", "last_backup", "backup_time", "backup_keep", "backup_every", "backup_weekday", "backup_day",
-                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "own_events", "holiday_state", "holiday_close")},
+                                        "retention_days", "retention_rejected_days", "imprint", "privacy", "guest_cancel", "guest_booking", "guest_training", "guest_youth", "own_events", "holiday_state", "holiday_close")},
               states=holidays.STATES)
 
 
@@ -1823,7 +1871,8 @@ def save_colors():
     c = body().get("colors")
     if c is not None:
         try:
-            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation", "closed") if s != "closed" or s in c[m]} for m in ("light", "dark")}
+            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation", "closed", "training", "youth")
+                     if s in c[m] or s not in ("closed", "training", "youth")} for m in ("light", "dark")}
             assert all(re.fullmatch(r"#[0-9a-f]{6}", v) for m in c.values() for v in m.values())
         except (AssertionError, AttributeError, KeyError, TypeError):
             raise Err("Ungültige Farbe.") from None

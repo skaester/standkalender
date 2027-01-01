@@ -28,6 +28,11 @@ const STDN = { free: 'Frei', partial: 'Teilweise belegt', full: 'Ausgebucht', cl
 const NAMES = { ...STDN }, SHORT = {};
 function setNames(l) { for (const k in STDN) { NAMES[k] = l?.[k] || STDN[k]; SHORT[k] = k === 'partial' && NAMES[k] === STDN[k] ? 'Teilweise' : NAMES[k]; } }
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+/* Trainingstage: S.train kommt fertig berechnet vom Server, {art: {datum: {from, to, stands}}} */
+const KINDS = { training: { v: 'tr', name: 'Öffentliches Schießen', h: 'Trainingstage (öffentliches Schießen)' }, youth: { v: 'yt', name: 'Jugendtraining', h: 'Trainingstage Jugend' } };
+const trains = (d, st) => Object.entries(KINDS).map(([k, x]) => { const t = S.train?.[k]?.[d]; return { ...x, ...t, l: t ? st.filter(s => t.stands.includes(s.id)) : [] }; }).filter(x => x.l.length);
+const trCls = (d, st) => { const t = trains(d, st); return t.length > 1 ? 'trd both' : t.length ? `trd k-${t[0].v}` : ''; };
+const trainLine = (d, st) => trains(d, st).map(t => h`<p class="trl k-${t.v}"><b>${t.name}</b><br>${t.from} bis ${t.to} Uhr · ${t.l.map(s => s.name).join(', ')}</p>`);
 const WDL = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 
 /* Datumswerte sind durchgehend Text in Ortszeit des Servers, gerechnet wird in UTC. */
@@ -295,9 +300,9 @@ function redraw(html) {
 const tabs = (list, all) => list.length < 2 ? '' : h`<div class="tabs" role="group" aria-label="Stand">${all && h`<button data-do="stand" data-id="all" aria-pressed="${String(S.stand === 'all')}">Alle Stände</button>`}${list.map(s => h`<button data-do="stand" data-id="${s.id}" aria-pressed="${String(S.stand === s.id)}">${s.name}</button>`)}</div>`;
 
 /* Einstellbare Farben. Die Schrift darauf wird nach Kontrast gewählt. */
-const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db', closed: '#ffffff', vacation: '#e8730c' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a', closed: '#10191c', vacation: '#ff9d45' } }; // closed: Farbe des Hintergrunds, also nur ein Umriss
-const VARS = { free: 'free', partial: 'part', full: 'full', closed: 'cl', vacation: 'vac' };
-const CNAMES = { ...STDN, vacation: 'Urlaub (Balken)' };
+const STD = { light: { free: '#93e9f6', partial: '#e3ea87', full: '#d3d9db', closed: '#ffffff', vacation: '#e8730c', training: '#e6defc', youth: '#fde0b8' }, dark: { free: '#15606f', partial: '#626a1c', full: '#36454a', closed: '#10191c', vacation: '#ff9d45', training: '#35295c', youth: '#57391a' } }; // closed: Farbe des Hintergrunds, also nur ein Umriss
+const VARS = { free: 'free', partial: 'part', full: 'full', closed: 'cl', vacation: 'vac', training: 'tr', youth: 'yt' };
+const CNAMES = { ...STDN, vacation: 'Urlaub (Balken)', training: 'Trainingstag (Kästchen)', youth: 'Trainingstag Jugend (Kästchen)' };
 const color = (c, m, k) => c?.[m][k] || STD[m][k]; // ältere Einstellungen kennen den Urlaub noch nicht
 const lum = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((a, x, i) => a + x * [.2126, .7152, .0722][i], 0);
 const inkOn = c => (lum(c) + .05) / .061 > 1.05 / (lum(c) + .05) ? '#0b1a1e' : '#ffffff';
@@ -336,7 +341,7 @@ A.legal = d => open(h`<div class="col"><h2>${d.k === 'privacy' ? 'Datenschutz' :
 const monthUrl = () => `public/month?stand=${S.stand}&month=${S.browsed ? S.month : ''}`;
 async function loadPublic() {
   const seq = ++S.seq, d = await api('GET', monthUrl());
-  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.month = d.month; drawPublic(); }
+  if (seq === S.seq) { S.data = d.days; S.shut = d.closures; S.vac = new Set(d.vacation); S.mixed = new Set(d.mixed); S.bookable = d.bookable; S.feast = d.holidays; S.train = d.training; S.week = d.training_week; S.month = d.month; drawPublic(); }
 }
 const mixName = l => `${l.length > 2 ? 'Einzelne Stände' : 'Ein Stand'} ${NAMES.full === STDN.full ? 'ausgebucht' : `„${NAMES.full}“`}`;
 const askable = s => s >= S.cfg.first && s <= S.cfg.last && ['free', 'partial'].includes(S.data[s]);
@@ -350,10 +355,12 @@ function drawPublic() {
     const st = S.data[s], shown = s.slice(0, 7) === S.month;
     if (!shown) return h`<div class="d out"><span>${+s.slice(8)}</span></div>`;
     const same = n => { const o = days[n]; return o && o.slice(0, 7) === S.month && S.data[o] === st && (o < c.today) === (s < c.today); };
-    const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel'].filter(Boolean).join(' ');
-    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}, ${NAMES[st]}${S.feast[s] ? ', ' + esc(S.feast[s]) : ''}${S.vac.has(s) ? ', Urlaub' : ''}${S.mixed.has(s) ? ', ' + mixName(c.stands) : ''}"><i></i>${vac(s, i)}${S.mixed.has(s) ? '<u class="mix"></u>' : ''}<span${S.feast[s] && st === 'closed' ? ` class="${fx()}"` : ''}>${+s.slice(8)}</span></button>`);
+    const cls = ['d', st, i % 7 && same(i - 1) ? '' : 's', i % 7 < 6 && same(i + 1) ? '' : 'e', s < c.today && 'past', s === c.today && 'today', s === S.day && 'sel', trCls(s, c.stands)].filter(Boolean).join(' ');
+    return raw(`<button class="${cls}" data-do="pick" data-d="${s}" ${askable(s) ? '' : 'disabled'} aria-pressed="${s === S.day}" aria-label="${esc(long(s))}${c.booking ? ', ' + NAMES[st] : ''}${trains(s, c.stands).map(t => ', ' + t.name).join('')}${S.feast[s] ? ', ' + esc(S.feast[s]) : ''}${S.vac.has(s) ? ', Urlaub' : ''}${S.mixed.has(s) ? ', ' + mixName(c.stands) : ''}"><i></i>${vac(s, i)}${S.mixed.has(s) ? '<u class="mix"></u>' : ''}<span${S.feast[s] && st === 'closed' ? ` class="${fx()}"` : ''}>${+s.slice(8)}</span></button>`);
   });
-  redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal ${c.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<div class="wd">${w}</div>`)}${withWeeks(days, cells)}</div><div class="leg">${[['free', 'free'], ['partial', 'part'], ['full', 'full'], ownClosed(c.colors) && ['closed', 'cl']].filter(Boolean).map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}</div>${feastList(S.feast)}${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>${NAMES.closed} ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
+  const kinds = Object.keys(KINDS).filter(k => S.week[k]?.length);
+  const plan = h`<div class="trn">${kinds.map(k => h`<div><b>${KINDS[k].name}</b>${S.week[k].map(t => h`<p>${WDL[t.day]} ${t.from} bis ${t.to} Uhr <span class="mut">${c.stands.filter(s => t.stands.includes(s.id)).map(s => s.name).join(', ')}</span></p>`)}</div>`)}</div>`;
+  redraw(h`${head(h`<a class="ic" href="/intern" aria-label="Interner Bereich">${icon('lock')}</a>`)}<main class="pub"><div class="col">${tabs(c.stands, true)}<div class="row sp"><h2>${monthName(S.month)}</h2>${nav()}</div>${c.stands.length > 1 && h`<div class="ph">${slider(c.stands)}</div>`}<div class="cal ${c.weeks && 'kw'}">${weekHead()}${WD.map(w => h`<div class="wd">${w}</div>`)}${withWeeks(days, cells)}</div><div class="leg">${(c.booking ? [['free', 'free'], ['partial', 'part'], ['full', 'full'], ownClosed(c.colors) && ['closed', 'cl']] : []).filter(Boolean).map(([s, v]) => h`<span><b style="background:var(--${v})"></b>${NAMES[s]}</span>`)}${days.some(s => s.slice(0, 7) === S.month && S.mixed.has(s)) && h`<span><b class="vl ml"></b>${mixName(c.stands)}</span>`}${days.some(isVac) && h`<span><b class="vl"></b>Urlaub</span>`}${kinds.map(k => h`<span><b style="background:var(--${KINDS[k].v})"></b>${KINDS[k].name}</span>`)}</div>${c.booking && kinds.length > 0 && plan}${feastList(S.feast)}${S.shut.length > 0 && h`<div class="note">${S.shut.map(c => h`<p>${NAMES.closed} ${c.first === c.last ? `am ${de(c.first)}` : `vom ${de(c.first)} bis ${de(c.last)}`}: <b>${c.title}</b>${c.stands.length > 0 && ` (nur ${c.stands.join(', ')})`}</p>`)}</div>`}</div>${!c.booking ? h`<div class="col"><h2>Trainingstage</h2>${plan}</div>` : S.day ? requestForm() : h`<div class="col"><h2>Termin anfragen</h2><p class="mut">Wähle im Kalender einen Tag, der frei oder teilweise belegt ist.</p></div>`}</main>${foot()}`);
   if (keep && $('#req')) for (const [k, v] of Object.entries(keep)) { const e = $('#req').elements[k]; if (e && (e.tagName !== 'SELECT' || [...e.options].some(o => o.value === v))) { if (e.type === 'checkbox') e.checked = v; else e.value = v; } }
 }
 const formData = f => Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? e.checked : e.value]));
@@ -463,7 +470,7 @@ A.home = async () => {
 };
 const logoutBtn = h`<button class="ic lgo" data-do="logout" aria-label="Abmelden" title="Abmelden">${icon('out')}</button>`;
 /* Ohne Gästebuchung kommen keine neuen Anfragen. Der Punkt bleibt nur, solange noch eine offen ist oder ein Link dorthin führt. */
-const menu = () => { const n = S.open; return h`${Object.entries(VIEWS).filter(([k]) => mayOpen(k) && (k !== 'anfragen' || S.cfg.guests || n > 0 || S.view === k)).map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}`; };
+const menu = () => { const n = S.open; return h`${Object.entries(VIEWS).filter(([k]) => mayOpen(k) && (k !== 'anfragen' || S.cfg.booking || n > 0 || S.view === k)).map(([k, x]) => h`<a href="#${k}" class="${k === S.view && 'on'}" ${raw(k === S.view ? 'aria-current="page"' : '')}>${icon(x[1])}${x[0]}${k === 'anfragen' && n > 0 && h`<span class="n">${n}</span>`}</a>`)}`; };
 function page(content, right = '') {
   redraw(h`<div class="app"><div class="side"><h1><button class="name" data-do="home" title="Zum aktuellen Tag">${logo('dark')}<span>${S.cfg.org}</span></button></h1><nav>${menu()}</nav><div class="me row" style="padding:12px">${icon('user')}<div><b>${S.me.name}</b></div></div>${logoutBtn}</div>
   <main class="main col" style="gap:26px"><div class="row bar"><div class="row sp wrap">${right || h`<h2>${VIEWS[S.view][0]}</h2>`}<div class="row">${themes()}</div></div>${logoutBtn}</div>${content}</main></div>`);
@@ -474,7 +481,7 @@ V.kalender = async () => {
   S.reload = V.kalender;
   const seq = S.seq, month = S.month, d = await api('GET', 'calendar?month=' + month);
   if (seq !== S.seq || month !== S.month || S.view !== 'kalender') return; // inzwischen weitergeblättert
-  S.cal = d; S.open = d.open_requests;
+  S.cal = d; S.train = d.training; S.open = d.open_requests;
   d.requests.forEach(r => { r.conflicts ??= []; });
   if (S.stand !== 'all' && !d.stands.some(s => s.id === S.stand)) S.stand = d.stands.length > 1 ? 'all' : d.stands[0].id;
   if (S.day.slice(0, 7) !== S.month) S.day = d.today.slice(0, 7) === S.month ? d.today : S.month + '-01';
@@ -539,8 +546,8 @@ addEventListener('resize', fit); document.fonts.ready.then(fit);
 const tip = document.createElement('div'); tip.id = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true; document.body.append(tip);
 function showTip(g) {
   const d = g.dataset.d, off = [S.cal.holidays[d], sum(d).vac].filter(Boolean).join(', '), l = looker() ? [] : picked().map(s => { const { evs, ups } = eventsOn(s.id, d); return { s, n: noteOf(s.id, d)?.note, ev: [...evs, ...ups] }; }).filter(x => x.n || x.ev.length);
-  if (!off && !l.length) return;
-  tip.innerHTML = h`<div><b>${long(d)}</b>${off && h`<p class="mut">${off}</p>`}</div>${l.map(x => h`<div><b class="tn">${x.s.name}</b>${x.n && h`<p class="pre">${x.n}</p>`}${x.ev.map(e => h`<p class="te" style="--u:${respOf(e)?.color || 'var(--line)'}"><b>${e.title}</b><br><span class="mut">${e.start.slice(11, 16)} bis ${e.end.slice(11, 16)} Uhr</span>${e.note && h`<br><span class="pre">${e.note}</span>`}</p>`)}</div>`)}`;
+  if (!off && !l.length && !trains(d, picked()).length) return;
+  tip.innerHTML = h`<div><b>${long(d)}</b>${trainLine(d, picked())}${off && h`<p class="mut">${off}</p>`}</div>${l.map(x => h`<div><b class="tn">${x.s.name}</b>${x.n && h`<p class="pre">${x.n}</p>`}${x.ev.map(e => h`<p class="te" style="--u:${respOf(e)?.color || 'var(--line)'}"><b>${e.title}</b><br><span class="mut">${e.start.slice(11, 16)} bis ${e.end.slice(11, 16)} Uhr</span>${e.note && h`<br><span class="pre">${e.note}</span>`}</p>`)}</div>`)}`;
   tip.hidden = false;
   const r = g.getBoundingClientRect(), w = tip.offsetWidth, t = tip.offsetHeight;
   tip.style.left = Math.max(8, r.right + 8 + w < innerWidth ? r.right + 8 : r.left - w - 8) + 'px'; tip.style.top = Math.max(8, Math.min(r.top, innerHeight - t - 8)) + 'px';
@@ -555,7 +562,7 @@ const span = r => `${de(r.first)} bis ${de(r.last)}`;
 function drawCalendar() {
   const days = grid(S.month), tot = days.filter(d => d.slice(0, 7) === S.month).map(sum).reduce((a, x) => ({ used: a.used + x.used, cap: a.cap + x.cap, loose: a.loose + x.loose }), { used: 0, cap: 0, loose: 0 });
   const cells = days.map(s => {
-    const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle'].filter(Boolean).join(' ');
+    const x = sum(s), cls = ['g', s.slice(0, 7) !== S.month && 'out', s === S.day && 'sel', s === S.cal.today && 'today', idle(s) && 'idle', trCls(s, picked())].filter(Boolean).join(' ');
     const notes = picked().map(p => [p, noteOf(p.id, s)]).filter(n => n[1]), hint = notes.map(([p, n]) => picked().length > 1 ? `${p.name}: ${n.note}` : n.note).join('\n');
     const off = awayOn(s), duty = respOn(s), late = x.lateGroups ? x.latePeople ? people(x.latePeople) : groups(x.lateGroups, 0) : '';
     const say = [NAMES[x.status], x.mixed && mixName(S.cal.stands), x.cap && `${x.used} von ${x.cap} Plätzen belegt`, x.loose && people(x.loose), x.late && `${count(x.late, 'Termin', 'Termine')} trotz Schließung`, late && `${late} trotz Schließung angemeldet`, x.reqs && count(x.reqs, 'offene Anfrage', 'offene Anfragen'), S.cal.holidays[s] && `Feiertag: ${S.cal.holidays[s]}`, x.vac && `Urlaub: ${x.vac}`, off.length > 0 && `keine Zeit: ${off.map(first).join(', ')}`, duty.who.length > 0 && `verantwortlich: ${duty.who.map(first).join(', ')}`, duty.none && 'ein Termin ohne verantwortliche Person', notes.length > 0 && 'mit Beschreibung'].filter(Boolean).join(', ');
@@ -645,7 +652,7 @@ const released = (id, d) => { const t = S.cal.hours[wday(d)]; return t.open && !
 const asksOn = (id, d) => S.cal.requests.filter(r => r.stand_id === id && r.start.slice(0, 10) === d);
 const holds = (id, d) => { const { evs, ups } = eventsOn(id, d); return released(id, d) || evs.length > 0 || ups.length > 0 || asksOn(id, d).length > 0 || !!noteOf(id, d); };
 /* Ohne eigene Termine gibt es an nicht freigegebenen Tagen ohne Einträge nichts zu tun, sie sind dann nicht wählbar. */
-const idle = d => !S.cal.own_events && !S.cal.stands.some(s => holds(s.id, d));
+const idle = d => !trains(d, S.cal.stands).length && !S.cal.own_events && !S.cal.stands.some(s => holds(s.id, d));
 const shown = d => picked().filter(s => holds(s.id, d));
 const notShown = d => shown(d).length ? '' : h`<p class="mut">${S.stand === 'all' || !S.cal.hours[wday(d)].open ? `${NAMES.closed}, kein buchbarer Wochentag.` : NAMES.closed + ', der Stand ist an diesem Wochentag nicht freigegeben.'}</p>`;
 const tag = u => h`<span class="who"><u style="--u:${u.color}"></u>${u.name}</span>`;
@@ -671,7 +678,7 @@ const dayEvents = (x, evs, ups, edit) => h`<div>${evs.length ? evs.map(e => even
 /* Informationen zum gewählten Tag, nur zur Ansicht. */
 function dayInfo() {
   const d = S.day, t = S.cal.hours[wday(d)], off = awayOn(d);
-  return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${notShown(d)}${shown(d).map(s => {
+  return h`<div><h2>${long(d)}</h2>${trainLine(d, picked())}${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${off.length > 0 && h`<p class="nms">Keine Zeit: ${off.map(u => h`<s class="nm" style="--u:${u.color};--ut:${inkOn(u.color)}">${u.name}</s>`)}</p>`}</div>${notShown(d)}${shown(d).map(s => {
     const x = S.cal.days[s.id][d], n = noteOf(s.id, d), { evs, ups } = eventsOn(s.id, d), asks = asksOn(s.id, d), free = released(s.id, d);
     const why = x.status !== 'closed' || x.manual ? '' : free ? x.closure : 'An diesem Wochentag geschlossen';
     const lines = [x.cap > 0 && x.status !== 'closed' && `${x.used} von ${x.cap} Personen${x.manual === 'full' || x.nobody ? `, davon ${x.real} angemeldet` : ''}`, x.status !== 'closed' && `Schießzeit ${t.from} bis ${t.to} Uhr`, why, x.nobody && 'Alle Benutzer haben keine Zeit'].filter(Boolean);
@@ -703,7 +710,7 @@ function dayPanel() {
   const d = S.day, l = S.cal.stands, free = l.filter(s => released(s.id, d));
   if (l.length < 2 || !(S.tab === 'all' ? free.length : l.some(s => s.id === S.tab) && holds(S.tab, d))) S.tab = (free[0] || l.find(s => holds(s.id, d)))?.id;
   const all = S.tab === 'all', asks = S.cal.requests.filter(r => r.start.slice(0, 10) === d && (all || r.stand_id === S.tab));
-  return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${S.cal.stands.some(s => released(s.id, d)) && h`<p class="mut">${S.cal.hours[wday(d)].from} Uhr - ${S.cal.hours[wday(d)].to} Uhr</p>`}</div>${dayTabs(d)}
+  return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${S.cal.stands.some(s => released(s.id, d)) && h`<p class="mut">${S.cal.hours[wday(d)].from} Uhr - ${S.cal.hours[wday(d)].to} Uhr</p>`}${trainLine(d, S.cal.stands)}</div>${dayTabs(d)}
   ${S.cal.own_events && h`<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`}
   ${asks.map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${!S.tab ? h`<p class="mut">${NAMES.closed}, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
@@ -930,18 +937,21 @@ A.delRequest = async d => {
 V.staende = async () => {
   const seq = S.seq, d = await api('GET', 'admin/stands'); if (seq !== S.seq) return;
   S.list = d.stands.map(s => ({ ...s, active: !!s.active })); S.gone = [];
-  S.hours = d.hours;
-  page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als „${NAMES.full}“. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form></section>
-  <section class="col"><div><h3>Buchbare Wochentage</h3><p class="mut">Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind.</p></div><form class="col" data-form="booking" data-auto>${bookingFields(d)}</form></section></div>`);
+  S.plans = { hours: d.hours, training: d.training, youth: d.youth };
+  page(h`<p class="mut">Änderungen werden sofort gespeichert.</p><div class="set"><section class="col"><div><h3>Schießstände</h3><p class="mut">Jeder Stand hat eine eigene Belegung. Inaktive Stände sind nirgends sichtbar, ihre Termine bleiben erhalten. Sind alle Plätze eines Tages belegt, erscheint er als „${NAMES.full}“. Ohne Angabe gibt es keine Obergrenze.</p></div><form class="col" data-form="stands" data-auto><div id="stands"></div><p class="err" role="alert"></p><div class="row wrap"><button type="button" class="b o" data-do="addStand">${icon('plus')}Stand hinzufügen</button></div></form><form class="col" data-form="general" data-auto><label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p></form></section>
+  <section class="col">${fold('hours', 'Buchbare Wochentage', 'Nicht angehakte Tage und Stände erscheinen öffentlich als geschlossen und können nicht angefragt werden. Auch intern lässt sich dort kein Status setzen, nur eigene Termine gehen trotzdem, solange sie unter „System“ eingeschaltet sind.', d)}${Object.entries(KINDS).map(([k, x]) => fold(k, x.h, 'An diesen Tagen bekommt das Kästchen im Kalender eine eigene Farbe. Uhrzeit und Stände stehen unter dem Datum. Anfragen und Belegung ändern sich dadurch nicht.', d))}</section></div>`);
   drawStands(); copyLabel();
 };
-const bookingFields = d => { const act = d.stands.filter(s => s.active); return h`<div>${d.hours.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: buchbare Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}><span data-sn="${s.id}">${s.name}</span></label>`)}</div>`}</div>`)}</div>
-  <div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, d.hours.findIndex(x => x.open))}"></button></div>
-  <label>Anfragen möglich bis (Tage im Voraus)<input type="number" name="max_days" min="1" max="1095" required value="${d.max_days}"></label><label>Name der Anlage<input name="org" required maxlength="80" value="${d.org}"></label><p class="err" role="alert"></p>`; };
+const dayLine = days => days.some(x => x.open) ? days.map((x, i) => x.open && h`<span>${WD[i]} ${x.from} bis ${x.to}</span>`) : h`<span>Keine Tage eingestellt</span>`;
+const fold = (k, title, text, d) => h`<details class="fo"><summary><b>${title}</b><span class="dl">${dayLine(S.plans[k])}</span></summary><div class="col"><p class="mut">${text}</p><form class="col" data-form="week" data-k="${k}" data-auto>${weekFields(k, d.stands)}</form></div></details>`;
+const weekFields = (k, stands) => { const act = stands.filter(s => s.active), days = S.plans[k]; return h`<div>${days.map((x, i) => h`<div class="hr"><label class="chk"><input type="checkbox" name="o${i}" ${raw(x.open ? 'checked' : '')}>${WDL[i]}</label>${timeIn('f' + i, x.from, WDL[i] + ' von')}${timeIn('t' + i, x.to, WDL[i] + ' bis')}${act.length > 1 && h`<div class="sts" role="group" aria-label="${WDL[i]}: Stände">${act.map(s => h`<label class="chk"><input type="checkbox" data-wd="${i}" value="${s.id}" ${raw((x.off || []).includes(s.id) ? '' : 'checked')}><span data-sn="${s.id}">${s.name}</span></label>`)}</div>`}</div>`)}</div>
+  ${k === 'hours' && h`<div><button type="button" class="b o wr" data-do="copyHours" data-i="${Math.max(0, days.findIndex(x => x.open))}"></button></div>`}<p class="err" role="alert"></p>`; };
+// Eine Fehlermeldung darf nicht hinter einem zugeklappten Abschnitt verschwinden.
+document.addEventListener('toggle', e => { if (e.target.matches?.('.fo') && !e.target.open && $('.err', e.target)?.textContent) e.target.open = true; }, true);
 /* Übernimmt die Zeiten des zuletzt angeklickten Tages. Welche Tage buchbar sind, bleibt gleich. */
 function copyLabel(i) { const b = $('[data-do=copyHours]'); if (i !== undefined) b.dataset.i = i; b.textContent = `Zeiten von ${WDL[b.dataset.i]} für alle Tage übernehmen`; }
 A.copyHours = (d, b) => { const e = b.form.elements, i = d.i; WDL.forEach((_, n) => { e['f' + n].value = e['f' + i].value; e['t' + n].value = e['t' + i].value; }); return autosave(b.form); };
-document.addEventListener('focusin', e => { const m = e.target.name?.match(/^[oft](\d)$/); if (m && $('[data-do=copyHours]')) copyLabel(+m[1]); });
+document.addEventListener('focusin', e => { const m = e.target.name?.match(/^[oft](\d)$/); if (m && e.target.form?.dataset.k === 'hours') copyLabel(+m[1]); });
 function drawStands() {
   $('#stands').innerHTML = h`${S.list.map((s, i) => h`<div class="sr"><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="-1" aria-label="Nach oben" ${raw(i ? '' : 'disabled')}>${icon('up')}</button><button type="button" class="ic" data-do="moveStand" data-i="${i}" data-n="1" aria-label="Nach unten" ${raw(i < S.list.length - 1 ? '' : 'disabled')}>${icon('down')}</button><input data-name="${i}" value="${s.name}" required maxlength="60" aria-label="Name"><label class="chk"><input type="checkbox" data-act="${i}" ${raw(s.active ? 'checked' : '')}>Aktiv</label><button type="button" class="ic red" data-do="rmStand" data-i="${i}" aria-label="${s.name} löschen" title="Löschen">${icon('trash')}</button><label class="cap">Plätze pro Tag (Personen)<input type="number" inputmode="numeric" data-cap="${i}" min="0" max="9999" step="1" value="${s.capacity || ''}" placeholder="–"></label></div>`)}`;
 }
@@ -951,22 +961,31 @@ A.moveStand = d => { readStands(); const [x] = S.list.splice(+d.i, 1); S.list.sp
 const saveStands = () => autosave($('[data-form=stands]'));
 A.rmStand = async d => { readStands(); const s = S.list[d.i]; if (!S.list.some(x => x !== s && x.active)) { toast('Mindestens ein Stand muss aktiv sein.'); return; } if (s.id && !await ask(`${s.name} löschen?`, `Der Stand wird sofort gelöscht, ebenso alle Anfragen und Beschreibungen dazu${s.events ? ` und ${count(s.events, 'Termin', 'Termine')}` : ''}. Zum Ausblenden genügt es, den Haken bei „Aktiv“ zu entfernen.`, 'Löschen')) return; if (s.id) S.gone.push(s.id); S.list.splice(S.list.indexOf(s), 1); drawStands(); return saveStands(); };
 F.stands = async () => { readStands(); await api('PUT', 'admin/stands', { stands: S.list.map(({ id, name, active, capacity }) => ({ id, name, active, capacity })), confirm_delete: S.gone });
-  const sent = [...S.list], d = await api('GET', 'admin/stands'), box = $('[data-form=booking]'); toast('Gespeichert');
-  sent.forEach((s, i) => { s.id = d.stands[i]?.id; s.events = d.stands[i]?.events; }); S.gone = []; if (!box) return;
-  // Rechts nur neu zeichnen, wenn sich die Auswahl ändert. Sonst ginge ein Klick dort ins Leere.
-  const act = d.stands.filter(s => s.active), shown = $$('[data-wd="0"]', box).map(x => +x.value), want = act.length > 1 ? act.map(s => s.id) : [];
-  if (String(shown) !== String(want)) { S.hours = d.hours; box.innerHTML = bookingFields(d); copyLabel(); } else act.forEach(s => $$(`[data-sn="${s.id}"]`, box).forEach(e => { e.textContent = s.name; }));
+  const sent = [...S.list], d = await api('GET', 'admin/stands'); toast('Gespeichert');
+  sent.forEach((s, i) => { s.id = d.stands[i]?.id; s.events = d.stands[i]?.events; }); S.gone = [];
+  // Wochentage nur neu zeichnen, wenn sich die Auswahl der Stände ändert. Sonst ginge ein Klick dort ins Leere.
+  const act = d.stands.filter(s => s.active), want = act.length > 1 ? act.map(s => s.id) : [];
+  for (const box of $$('[data-form=week]')) {
+    const k = box.dataset.k, shown = $$('[data-wd="0"]', box).map(x => +x.value);
+    if (String(shown) !== String(want)) { S.plans[k] = d[k]; box.innerHTML = weekFields(k, d.stands); if (k === 'hours') copyLabel(); }
+    else act.forEach(s => $$(`[data-sn="${s.id}"]`, box).forEach(e => { e.textContent = s.name; }));
+  }
 };
-F.booking = async f => {
-  const d = formData(f), bad = WDL.find((_, i) => d['f' + i] >= d['t' + i]);
+F.week = async f => {
+  const k = f.dataset.k, d = formData(f), bad = WDL.find((_, i) => d['f' + i] >= d['t' + i]);
   if (bad) throw new ApiError({ error: `${bad}: Das Ende muss nach dem Beginn liegen.` }, 400);
-  const off = WDL.map((name, i) => {
+  const days = WDL.map((name, i) => {
     const all = $$(`[data-wd="${i}"]`, f), no = all.filter(x => !x.checked).map(x => +x.value);
     if (d['o' + i] && all.length && no.length === all.length) throw new ApiError({ error: `${name}: Bitte mindestens einen Stand anhaken oder den Tag abwählen.` }, 400);
-    return [...(S.hours[i].off || []).filter(id => !all.some(x => +x.value === id)), ...no]; // Inaktive Stände behalten ihre Einstellung
+    const off = [...(S.plans[k][i].off || []).filter(id => !all.some(x => +x.value === id)), ...no]; // Inaktive Stände behalten ihre Einstellung
+    return { open: d['o' + i], from: d['f' + i], to: d['t' + i], off };
   });
-  const hours = WD.map((_, i) => ({ open: d['o' + i], from: d['f' + i], to: d['t' + i], off: off[i] }));
-  await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days, hours }); S.hours = hours; S.cfg = await api('GET', 'public/config');
+  await (k === 'hours' ? api('PUT', 'admin/booking', { hours: days }) : api('PUT', 'admin/training', { kind: k, days }));
+  S.plans[k] = days; $('.dl', f.closest('details')).innerHTML = h`${dayLine(days)}`; S.cfg = await api('GET', 'public/config'); toast('Gespeichert');
+};
+F.general = async f => {
+  const d = formData(f);
+  await api('PUT', 'admin/booking', { org: d.org, max_days: +d.max_days }); S.cfg = await api('GET', 'public/config');
   document.title = S.cfg.org; const n = $('.side .name span'); if (n) n.textContent = S.cfg.org; toast('Gespeichert');
 };
 
@@ -1096,7 +1115,7 @@ V.system = async () => {
   <div class="col" id="mark" ${raw(d.holiday_state ? '' : 'hidden')}><div><h3>Zeichen am Datum</h3><p class="mut">Für Gäste erscheint es nur, wenn an dem Feiertag geschlossen ist.</p></div><div class="two"><label>Form<select id="fxShape" data-hol>${[['cross', 'Kreuz'], ['line', 'Unterstrich'], ['circle', 'Kreis']].map(([k, n]) => h`<option value="${k}" ${raw(k === S.cfg.holiday_mark.shape ? 'selected' : '')}>${n}</option>`)}</select></label><label>Farbe<input type="color" id="fxColor" data-hol value="${S.cfg.holiday_mark.color}"></label></div>
   <label>Größe<input type="range" id="fxSize" data-hol min="60" max="140" step="10" value="${S.cfg.holiday_mark.size}"></label><div class="two fxp" id="fxPrev" aria-hidden="true">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}"><b>25</b><b class="${fx()}">26</b><b>27</b></div>`)}</div><div><button type="button" class="b o s" data-do="stdMark">Standard</button></div></div></section>
   <section class="col"><div><h3>Individuelle Termine</h3><p class="mut">Eingeschaltet können alle Benutzer über „Termin an diesem Tag“ eigene Termine anlegen. Ausgeschaltet ist das für alle ausgeblendet, auch für Administratoren, den ICS-Import und verbundene Handys. Vorhandene Termine bleiben und lassen sich weiter ändern oder löschen. Anfragen und Status sind nicht betroffen.</p></div><label class="chk"><input type="checkbox" data-do="ownOn" ${raw(d.own_events ? 'checked' : '')}>Benutzer können eigene Termine anlegen</label></section>
-  <section class="col"><div><h3>Gästebuchung</h3><p class="mut">Eingeschaltet sehen Gäste den öffentlichen Kalender und können Termine anfragen. Ausgeschaltet erscheint dort nur die Anmeldung. Termine, Anfragen und schon verschickte Links bleiben erhalten. „Anfragen“ verschwindet dann aus dem Menü, sobald keine mehr offen ist.</p></div><label class="chk"><input type="checkbox" data-do="guestsOn" ${raw(d.guest_booking ? 'checked' : '')}>Öffentlicher Kalender und Anfragen für Gäste</label><div class="col" id="cancels" ${raw(d.guest_booking ? '' : 'hidden')}><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</div></section>
+  <section class="col" id="guests"><div><h3>Was Gäste sehen</h3><p class="mut">Gäste sehen im öffentlichen Kalender nur, was hier angehakt ist, angemeldete Benutzer immer alles. Trainingstage erscheinen, sobald unter „Stände“ welche eingestellt sind. Gibt es nichts zu sehen, erscheint dort nur die Anmeldung. Termine, Anfragen und schon verschickte Links bleiben immer erhalten.</p></div><div class="col gs">${[['guestsOn', '', d.guest_booking, 'Freie Termine und Anfragen', 'Status der Stände und Formular zum Anfragen'], ['guestTrain', 'training', d.guest_training, KINDS.training.name, 'Trainingstage mit Uhrzeit und Ständen'], ['guestTrain', 'youth', d.guest_youth, KINDS.youth.name, 'Trainingstage der Jugend mit Uhrzeit und Ständen']].map(([a, k, on, n, x]) => h`<label class="chk"><input type="checkbox" data-do="${a}" data-k="${k}" ${raw(on ? 'checked' : '')}><span>${n}<br><span class="mut">${x}</span></span></label>`)}</div><div class="col" id="cancels" ${raw(d.guest_booking ? '' : 'hidden')}><div><h3>Absagen durch Gäste</h3><p class="mut">Eingeschaltet enthält jede neue Bestätigung einen persönlichen Link zum Absagen, gültig bis zum Beginn der Schießzeit. Die Empfänger für neue Anfragen bekommen dann eine E-Mail. Beim Ausschalten werden auch schon verschickte Links ungültig.</p></div><label class="chk"><input type="checkbox" data-do="cancelOn" ${raw(d.guest_cancel ? 'checked' : '')}>Gäste dürfen ihren Termin selbst absagen</label>${(!d.public_url || !m.host) && h`<p class="note">Dafür fehlt noch ${[!m.host && 'der E-Mail-Versand', !d.public_url && 'die öffentliche Adresse (BASE_URL)'].filter(Boolean).join(' und ')}. Solange enthält die Bestätigung keinen Link.</p>`}</div></section>
   <section class="col"><div><h3>Datenschutz</h3><p class="mut">Nach Ablauf der Frist werden Anfragen gelöscht und Namen aus vergangenen angefragten Terminen entfernt.</p></div><form class="col" data-form="privacy" data-auto><div class="two" style="align-items:end"><label>Kontaktdaten löschen (Tage nach dem Termin)<input type="number" name="retention_days" min="0" max="3650" required value="${d.retention_days}"></label><label>Abgelehnte und abgesagte Anfragen löschen (nach Tagen)<input type="number" name="retention_rejected_days" min="0" max="3650" required value="${d.retention_rejected_days}"></label></div><label>Datenschutzhinweise (Vorlage, bitte prüfen und Verantwortliche ergänzen)<textarea name="privacy" rows="9">${d.privacy || d.privacy_default}</textarea></label><label>Impressum<textarea name="imprint" rows="5">${d.imprint}</textarea></label><p class="err" role="alert"></p></form></section>
   <section class="col"><div><h3>Kalender zurücksetzen</h3><p class="mut">Löscht alle Termine, Anfragen, Status, Beschreibungen, Dienste, „Keine Zeit“ und Schließzeiten. Benutzer, Stände und Einstellungen bleiben.</p></div><div><button class="b o d2" data-do="reset">Zurücksetzen …</button></div></section></div>`);
   showEvery();
@@ -1177,9 +1196,14 @@ A.weeksOn = async (d, e) => {
 };
 A.guestsOn = async (d, e) => {
   const on = e.checked;
-  if (!on && !await ask('Gästebuchung ausschalten?', 'Besucher sehen dann keinen Kalender mehr, sondern nur die Anmeldung.', 'Ausschalten')) { e.checked = true; return; }
+  if (!on && !await ask('Anfragen für Gäste ausschalten?', 'Gäste sehen dann nicht mehr, was frei ist, und können nichts anfragen.', 'Ausschalten')) { e.checked = true; return; }
   try { await api('PUT', 'admin/guest-booking', { on }); } catch (x) { e.checked = !on; throw x; }
-  S.cfg = await api('GET', 'public/config'); $('#cancels').hidden = !on; $('.side nav').innerHTML = menu(); toast(on ? 'Gästebuchung eingeschaltet' : 'Gästebuchung ausgeschaltet');
+  S.cfg = await api('GET', 'public/config'); $('#cancels').hidden = !on; $('.side nav').innerHTML = menu(); toast(on ? 'Anfragen für Gäste eingeschaltet' : 'Anfragen für Gäste ausgeschaltet');
+};
+A.guestTrain = async (d, e) => {
+  const on = e.checked;
+  try { await api('PUT', 'admin/guest-training', { kind: d.k, on }); } catch (x) { e.checked = !on; throw x; }
+  S.cfg = await api('GET', 'public/config'); toast(`${KINDS[d.k].name}: für Gäste ${on ? 'sichtbar' : 'ausgeblendet'}`);
 };
 document.addEventListener('change', ({ target: t }) => {
   if (!t.matches?.('[data-hol]')) return;

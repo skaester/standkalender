@@ -42,10 +42,14 @@ DEFAULTS = {
     "colors": None,  # None = Standardfarben aus style.css
     "labels": {},  # eigene Bezeichnungen der Status, was fehlt, heißt wie in STATUS_NAMES
     "hours": [dict(DAY) for _ in range(7)],
+    "training": [{"open": False, "from": "17:00", "to": "20:00", "off": []} for _ in range(7)],  # öffentliches Schießen
+    "youth": [{"open": False, "from": "16:00", "to": "18:00", "off": []} for _ in range(7)],  # Jugendtraining
     "max_days": 365,
     "retention_days": 30,
     "retention_rejected_days": 7,
-    "guest_booking": True,  # öffentlicher Kalender mit Anfrageformular
+    "guest_booking": True,  # Gäste sehen den Status der Stände und können anfragen
+    "guest_training": True,  # Gäste sehen das öffentliche Schießen
+    "guest_youth": True,  # Gäste sehen das Jugendtraining
     "own_events": True,  # eigene Termine neben Anfragen und Status
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "holiday_state": "",  # Bundesland, leer = keine Feiertage

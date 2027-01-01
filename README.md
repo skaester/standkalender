@@ -4,7 +4,7 @@ Webkalender für Schießstände: Auslastung im Blick, Terminanfragen online. Lä
 
 - **Öffentlicher Bereich** zeigt je Stand nur „Frei“, „Teilweise belegt“, „Ausgebucht“ oder „Geschlossen“. Freie und teilweise belegte Tage können angefragt werden. Unter *System* abschaltbar, dann erscheint nur die Anmeldung.
 - **Interner Bereich** (`/intern`): Termine und Serien, Auslastung, Anfragen, Tagesstatus, Beschreibungen, Abwesenheiten („Keine Zeit“), Benutzer
-- Beliebig viele Stände mit eigener Platzzahl, buchbare Wochentage je Stand, Schießzeiten, Schließzeiten (Urlaub) und Kalenderfarben einstellbar
+- Beliebig viele Stände mit eigener Platzzahl, buchbare Wochentage und Trainingstage je Stand, Schießzeiten, Schließzeiten (Urlaub) und Kalenderfarben einstellbar
 - Eine Anfrage gilt für die ganze Schießzeit des Tages, mehrere Gruppen am selben Tag sind möglich
 - 2FA je Benutzer, verschlüsselte Backups, Updates in der Weboberfläche
 - E-Mail bei neuen Anfragen an beliebig viele Empfänger

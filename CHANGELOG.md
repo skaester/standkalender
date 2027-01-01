@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.33.0
+- Trainingstage für öffentliches Schießen und Jugendtraining: je Wochentag mit Uhrzeit und Ständen, einstellbar unter „Stände“
+- Trainingstage haben im Kalender ein farbiges Kästchen, am Computer, auf dem Handy und für Gäste. Die Farben stehen unter „System“
+- Uhrzeit und Stände stehen unter dem Datum, im Popup und im Tagesfenster
+- „Was Gäste sehen“: freie Termine und Anfragen, öffentliches Schießen und Jugendtraining einzeln freigeben
+- Seite „Stände“: Buchbare Wochentage und Trainingstage lassen sich auf- und zuklappen
+
 ## 1.32.1
 - Auch in den Erinnerungen per E-Mail heißt es jetzt „Beschreibung“
 
