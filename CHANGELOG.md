@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.27.1
+- Einheitliche Farbauswahl mit Farbfeldern für Feiertage, Benutzer und Kalenderfarben
+- Die Form „Strich“ ist jetzt ein Unterstrich unter der Zahl
+
 ## 1.27.0
 - Zeichen für Feiertage einstellbar unter „System → Feiertage“: Kreuz, Strich oder Kreis, dazu Farbe und Größe
 
