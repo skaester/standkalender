@@ -1271,6 +1271,13 @@ def test_holidays():
     C().api("POST", "public/requests", req(xmas), 409)
     a.api("PUT", "day", {"date": xmas, "stands": [1], "status": "free"})
     assert pub(xmas) == "free"
+    mark = {"shape": "circle", "color": "#AA0000", "size": 120}
+    a.api("PUT", "admin/holidays", {"state": "NW", "close": True, "mark": mark})
+    for bad in ({"shape": "x"}, {"color": "red;"}, {"size": 500}, {"size": "100"}):
+        a.api("PUT", "admin/holidays", {"state": "NW", "close": True, "mark": mark | bad}, 400)
+    a.api("PUT", "admin/holidays", {"state": "NW", "close": True, "mark": []}, 400)
+    a.api("PUT", "admin/holidays", {"state": "NW", "close": True})  # ohne Angabe bleibt das Zeichen
+    assert C().api("GET", "public/config")["holiday_mark"] == mark | {"color": "#aa0000"}
     a.api("PUT", "admin/holidays", {"state": "", "close": True})
     assert db.get("holiday_close") is False
 

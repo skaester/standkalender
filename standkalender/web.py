@@ -395,7 +395,7 @@ def stands_public():
 def public_config():
     today, guests = events.now().date(), db.get("guest_booking")
     return ok(org=db.get("org"), guests=guests, stands=stands_public() if guests else [], hours=db.get("hours") if guests else [], today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), weeks=db.get("weeks"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -1622,8 +1622,15 @@ def save_holidays():
     d = body()
     if d.get("state") not in ("", *holidays.STATES):
         raise Err("Unbekanntes Bundesland.")
+    mark = d.get("mark", db.get("holiday_mark"))
+    if not isinstance(mark, dict) or mark.get("shape") not in ("cross", "line", "circle"):
+        raise Err("Ungültige Form.")
+    if not isinstance(mark.get("color"), str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", mark["color"]):
+        raise Err("Ungültige Farbe.")
+    mark = {"shape": mark["shape"], "color": mark["color"].lower(), "size": number(mark, "size", 60, 140, "Größe")}
     with db.tx():
         db.put("holiday_state", d["state"])
+        db.put("holiday_mark", mark)
         db.put("holiday_close", bool(d["state"]) and d.get("close") is True)
     return ok()
 

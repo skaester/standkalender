@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.27.0
+- Zeichen für Feiertage einstellbar unter „System → Feiertage“: Kreuz, Strich oder Kreis, dazu Farbe und Größe
+
 ## 1.26.2
 - Der Belegungsbalken im Kalender ist rot, wenn alle Plätze belegt sind
 

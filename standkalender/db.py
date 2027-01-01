@@ -48,6 +48,7 @@ DEFAULTS = {
     "own_events": True,  # eigene Termine neben Anfragen und Status
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "holiday_state": "",  # Bundesland, leer = keine Feiertage
+    "holiday_mark": {"shape": "cross", "color": "#3b82f6", "size": 100},  # Zeichen am Datum, Größe in Prozent
     "holiday_close": False,  # Stände an Feiertagen schließen
     "guest_cancel": False,  # Link zum Absagen in der Bestätigung
     "logos": {},  # Prüfsummen je Design, die Bilder stehen in logo_light und logo_dark
