@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.39.0
+- Schraffur: Stärke und Abstand der Linien lassen sich einstellen, getrennt von der Stärke des Rands
+
 ## 1.38.0
 - Farben im Kalender: Neben „Nur Rand“ gibt es „Schraffiert“ mit schrägen Linien. Je Farbe gilt nur eins von beiden, und auf dem Handy lässt sich die Schraffur abschalten
 - Gästekalender: Gleicher Status an benachbarten Tagen wird auch über die Rahmen der Trainingstage hinweg verbunden, unter „Farben und Texte im Kalender“ abschaltbar

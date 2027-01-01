@@ -415,7 +415,7 @@ def public_config():
     guests = bool(booking or guest_training())
     return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=db.get("hours") if booking else [],
               hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), outline={"hatch": [], "join": True, "phone": True} | db.get("outline"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), outline={"hatch": [], "join": True, "phone": True, "line": 2, "gap": 7} | db.get("outline"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -1905,7 +1905,8 @@ def save_outline():
     if not isinstance(d.get("join"), bool) or not isinstance(d.get("phone"), bool):
         raise Err("Ungültige Auswahl.")
     db.put("outline", {"on": [k for k in kinds if k in d["on"]], "width": number(d, "width", 1, 6, "Stärke"),
-                       "vacation": number(d, "vacation", 2, 10, "Stärke"), "hatch": [k for k in kinds if k in d["hatch"]], "join": d["join"], "phone": d["phone"]})
+                       "vacation": number(d, "vacation", 2, 10, "Stärke"), "hatch": [k for k in kinds if k in d["hatch"]], "join": d["join"], "phone": d["phone"],
+                       "line": number(d, "line", 1, 4, "Stärke der Schraffur"), "gap": number(d, "gap", 3, 14, "Abstand der Schraffur")})
     return ok()
 
 
