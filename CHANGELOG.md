@@ -1,5 +1,8 @@
 # Änderungen
 
+## 1.29.5
+- Im Tagesfenster steht unter dem Datum die Schießzeit des Tages statt „Öffentlich sichtbar ist nur der Status.“
+
 ## 1.29.4
 - Unter „Keine Zeit“ steht auch beim eigenen Haken der Name statt „Ich habe an diesem Tag keine Zeit“
 

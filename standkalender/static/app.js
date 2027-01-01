@@ -665,7 +665,7 @@ function dayPanel() {
   const d = S.day, l = S.cal.stands, free = l.filter(s => released(s.id, d));
   if (l.length < 2 || !(S.tab === 'all' ? free.length : l.some(s => s.id === S.tab) && holds(S.tab, d))) S.tab = (free[0] || l.find(s => holds(s.id, d)))?.id;
   const all = S.tab === 'all', asks = S.cal.requests.filter(r => r.start.slice(0, 10) === d && (all || r.stand_id === S.tab));
-  return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}<p class="mut">Öffentlich sichtbar ist nur der Status.</p></div>${dayTabs(d)}
+  return h`<div><h2>${long(d)}</h2>${S.cal.holidays[d] && h`<p class="mut">Feiertag: ${S.cal.holidays[d]}</p>`}${S.cal.stands.some(s => released(s.id, d)) && h`<p class="mut">${S.cal.hours[wday(d)].from} Uhr - ${S.cal.hours[wday(d)].to} Uhr</p>`}</div>${dayTabs(d)}
   ${S.cal.own_events && h`<div><button class="b o" data-do="newEvent">${icon('plus')}Termin an diesem Tag</button></div>`}
   ${asks.map((r, i) => h`<section class="stand">${!i && h`<h3>Offene Anfragen</h3>`}${requestInfo(r)}</section>`)}
   ${!S.tab ? h`<p class="mut">Geschlossen, kein buchbarer Wochentag.</p>` : all ? allBox(d, free) : standBox(l.find(s => s.id === S.tab), d)}
