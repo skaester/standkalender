@@ -258,3 +258,5 @@ body:has(dialog[open]) #tip{display:none}
 html{scroll-padding-top:80px}.top{position:sticky;top:0;z-index:5;background:var(--bg)}
 @media(min-width:761px){.bar{position:sticky;top:0;z-index:5;background:var(--bg);margin:-14px -12px -14px;padding:14px 12px}}
 @media(max-width:760px){.side{display:contents}.hdr{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:10px 8px 8px 20px;background:light-dark(#123f50,#0a1113);color:#eaf6f8}.hdr h1{flex:1;min-width:0;padding:0}.side nav{display:flex;gap:4px;padding:4px 12px 10px;background:light-dark(#123f50,#0a1113);color:#eaf6f8}}
+/* Gefüllte Felder der Kalenderwochen */
+#wkSet[hidden],#wkCol[hidden]{display:none}.wkf .wk:not([title]){background:var(--wk);color:var(--wk-t)}.wkf .cal .wk:not([title]){align-self:stretch;display:grid;place-items:center;border-radius:10px;margin-right:4px}

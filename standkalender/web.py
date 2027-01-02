@@ -415,7 +415,7 @@ def public_config():
     guests = bool(booking or guest_training())
     return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=events.hours() if booking else [],
               hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), outline=db.DEFAULTS["outline"] | db.get("outline"), load=db.get("show_load"), version=VERSION, labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), outline=db.DEFAULTS["outline"] | db.get("outline"), load=db.get("show_load"), version=VERSION, labels=db.get("labels"), weeks=db.get("weeks"), week_fill=db.get("week_fill"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -1817,6 +1817,16 @@ def save_load():
 @need("admin")
 def save_weeks():
     db.put("weeks", body().get("on") is True)
+    return ok()
+
+
+@app.put("/api/admin/week-fill")
+@need("admin")
+def save_week_fill():
+    d = body()
+    if not isinstance(d.get("on"), bool) or any(not isinstance(d.get(m), str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", d[m]) for m in ("light", "dark")):
+        raise Err("Ungültige Farbe.")
+    db.put("week_fill", {"on": d["on"], "light": d["light"].lower(), "dark": d["dark"].lower()})
     return ok()
 
 

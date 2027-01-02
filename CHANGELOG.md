@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.44.0
+- Felder der Kalenderwochen lassen sich in einer eigenen Farbe füllen, getrennt für Hell und Dunkel
+- Abmelden fragt vorher nach
+
 ## 1.43.0
 - Die Kopfzeile bleibt beim Scrollen oben, die Reiter laufen mit
 - Neuer Knopf „Zum Kalender“ neben „Abmelden“

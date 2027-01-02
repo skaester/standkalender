@@ -56,6 +56,7 @@ DEFAULTS = {
     "guest_youth": True,  # Gäste sehen das Jugendtraining
     "own_events": True,  # eigene Termine neben Anfragen und Status
     "show_load": True,  # Auslastung der Stände anzeigen
+    "week_fill": {"on": False, "light": "#dbe8ec", "dark": "#20343b"},  # Füllung der Felder mit den Wochennummern
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "holiday_state": "",  # Bundesland, leer = keine Feiertage
     "holiday_mark": {"shape": "cross", "color": "#3b82f6", "size": 100},  # Zeichen am Datum, Größe in Prozent

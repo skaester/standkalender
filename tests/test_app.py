@@ -1606,3 +1606,13 @@ def test_hide_load():
     c = {m: {k: "#112233" for k in ("free", "partial", "full", "vacation", "closed", "training", "youth", "load", "brim")} for m in ("light", "dark")}
     a.api("PUT", "admin/colors", {"colors": c})
     assert C().api("GET", "public/config")["colors"]["dark"]["brim"] == "#112233" and C().api("GET", "public/config")["version"]
+
+
+def test_week_fill():
+    a, good = user(), {"on": True, "light": "#AABBCC", "dark": "#112233"}
+    assert C().api("GET", "public/config")["week_fill"]["on"] is False
+    user("u@example.org", "user").api("PUT", "admin/week-fill", good, 403)
+    for bad in ({"on": 1}, {"on": None}, {"light": "red"}, {"dark": None}, {"dark": "#1122334"}):
+        a.api("PUT", "admin/week-fill", good | bad, 400)
+    a.api("PUT", "admin/week-fill", good)
+    assert C().api("GET", "public/config")["week_fill"] == {"on": True, "light": "#aabbcc", "dark": "#112233"}

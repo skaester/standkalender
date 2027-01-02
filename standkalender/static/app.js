@@ -316,7 +316,9 @@ const inkOn = c => (lum(c) + .05) / .061 > 1.05 / (lum(c) + .05) ? '#0b1a1e' : '
 /* Hat „Geschlossen“ eine eigene Farbe? Sonst bleibt es beim Umriss mit gedämpfter Schrift. */
 const ownClosed = c => ['light', 'dark'].some(m => color(c, m, 'closed') !== STD[m].closed);
 /* Alles, was sich aus der Konfiguration für das Aussehen ergibt. */
-function look() { const r = document.documentElement; setNames(S.cfg.labels); document.title = S.cfg.org; paint(r, S.cfg.colors); paintEdge(S.cfg.outline); paintMark(r, S.cfg.holiday_mark); tabIcon(); }
+function look() { const r = document.documentElement; setNames(S.cfg.labels); document.title = S.cfg.org; paint(r, S.cfg.colors); paintEdge(S.cfg.outline); paintMark(r, S.cfg.holiday_mark); paintWeeks(S.cfg.week_fill); tabIcon(); }
+/* Füllung der Felder mit den Wochennummern, die Schriftfarbe passt sich an */
+function paintWeeks(w) { const r = document.documentElement; r.classList.toggle('wkf', w.on); r.style.setProperty('--wk', `light-dark(${w.light},${w.dark})`); r.style.setProperty('--wk-t', `light-dark(${inkOn(w.light)},${inkOn(w.dark)})`); }
 /* Farben, die nur als Rand oder schraffiert erscheinen: je Farbe eine Klasse am Dokument, dazu die Stärke. */
 const PHONE = matchMedia('(max-width:760px)');
 PHONE.addEventListener('change', () => S.cfg && paintEdge($('#prev') ? readEdge() : S.cfg.outline));
@@ -452,7 +454,7 @@ F.login = async f => {
 F.totp = async f => {
   try { enter((await api('POST', 'login/totp', formData(f))).me); } catch (e) { if (e.data?.restart) { login(); toast(e.message); } else throw e; }
 };
-A.logout = async () => { await api('POST', 'logout'); S.me = null; location.href = '/'; };
+A.logout = async () => { if (!await ask('Abmelden', 'Möchtest du dich wirklich abmelden?', 'Abmelden')) return; await api('POST', 'logout'); S.me = null; location.href = '/'; };
 function mustChange() {
   root.innerHTML = h`${head()}<main class="login">${passwordForm('Eigenes Passwort festlegen')}</main>`;
 }
@@ -1187,7 +1189,7 @@ V.darstellung = async () => {
   ${[['light', 'Logo'], ['dark', 'Für dunkles Design (freiwillig)']].map(([m, n]) => h`<div class="lrow"><div class="lbox" style="color-scheme:${m}">${logo(m) || h`<span class="mut">Kein Logo</span>`}</div><div class="col" style="gap:6px"><b>${n}</b>${!S.cfg.logos[m] && logoUrl(m) && h`<small class="mut">Hier gilt das andere Logo mit.</small>`}<div class="row"><button class="b o s" data-do="logoUp" data-m="${m}">${S.cfg.logos[m] ? 'Ersetzen' : 'Hochladen'}</button>${S.cfg.logos[m] && h`<button class="ic red" data-do="rmLogo" data-m="${m}" aria-label="${n} löschen" title="Löschen">${icon('trash')}</button>`}</div></div></div>`)}<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden>`)}
   ${box('mark', 'Zeichen für Feiertage', h`<p class="mut">Für Gäste erscheint es nur, wenn an dem Feiertag geschlossen ist.</p>${!d.holiday_state && h`<p class="note">Noch keine Feiertage im Kalender. Wähle dafür unter „System“ bei „Feiertage“ dein Bundesland.</p>`}<div class="col" id="mark"><div class="nums"><label>Form<select id="fxShape" data-hol>${[['cross', 'Kreuz'], ['line', 'Unterstrich'], ['circle', 'Kreis']].map(([k, n]) => h`<option value="${k}" ${raw(k === S.cfg.holiday_mark.shape ? 'selected' : '')}>${n}</option>`)}</select></label><label>Farbe<input type="color" id="fxColor" data-hol value="${S.cfg.holiday_mark.color}"></label><label>Größe in Prozent<input type="number" inputmode="numeric" id="fxSize" data-hol min="60" max="140" required value="${S.cfg.holiday_mark.size}"></label></div>
   <div class="two fxp" id="fxPrev" aria-hidden="true">${['light', 'dark'].map(m => h`<div class="prev" style="color-scheme:${m}"><b>25</b><b class="${fx()}">26</b><b>27</b></div>`)}</div><div><button type="button" class="b o s" data-do="stdMark">Standard</button></div></div>`)}
-  ${box('weeks', 'Kalenderwochen', h`<p class="mut">Die Nummer der Woche steht links neben jeder Zeile, im öffentlichen und im internen Kalender.</p><label class="chk"><input type="checkbox" data-do="weeksOn" ${raw(S.cfg.weeks ? 'checked' : '')}>Kalenderwochen anzeigen</label>`)}</section></div>`);
+  ${box('weeks', 'Kalenderwochen', h`<p class="mut">Die Nummer der Woche steht links neben jeder Zeile, im öffentlichen und im internen Kalender.</p><label class="chk"><input type="checkbox" data-do="weeksOn" ${raw(S.cfg.weeks ? 'checked' : '')}>Kalenderwochen anzeigen</label><form class="col" id="wkSet" data-form="weekFill" data-auto ${raw(S.cfg.weeks ? '' : 'hidden')}><label class="chk"><input type="checkbox" id="wkOn" ${raw(S.cfg.week_fill.on ? 'checked' : '')}><span>Felder der Kalenderwochen füllen<br><small class="mut">Gilt intern und für Gäste. Die Schriftfarbe passt sich automatisch an.</small></span></label><div id="wkCol" ${raw(S.cfg.week_fill.on ? '' : 'hidden')}><div class="clr lc"><b></b><b>Hell</b><b>Dunkel</b><span>Farbe</span>${['light', 'dark'].map(m => h`<input type="color" id="wk-${m}" value="${S.cfg.week_fill[m]}" aria-label="Kalenderwochen, ${m === 'light' ? 'helles' : 'dunkles'} Design">`)}</div></div><p class="err" role="alert"></p></form>`)}</section></div>`);
   for (const k in LINES) foldLine(k);
 };
 V.system = async () => {
@@ -1229,6 +1231,10 @@ async function saveLook() {
   const o = readEdge(); if (JSON.stringify(o) !== JSON.stringify(S.cfg.outline)) { await api('PUT', 'admin/outline', o); S.cfg.outline = o; }
   const c = readColors(), same = JSON.stringify(c) === JSON.stringify(STD); await api('PUT', 'admin/colors', { colors: same ? null : c }); S.cfg.colors = same ? null : c; paint(document.documentElement, S.cfg.colors);
 }
+F.weekFill = async () => {
+  const w = { on: $('#wkOn').checked, light: $('#wk-light').value, dark: $('#wk-dark').value }; $('#wkCol').hidden = !w.on;
+  await api('PUT', 'admin/week-fill', w); S.cfg.week_fill = w; paintWeeks(w); toast('Gespeichert');
+};
 F.load = async () => {
   const on = $('#loadOn').checked; if (on !== S.cfg.load) { await api('PUT', 'admin/load', { on }); S.cfg.load = on; }
   await saveLook(); toast('Gespeichert');
@@ -1300,7 +1306,7 @@ A.ownOn = async (d, e) => {
 A.weeksOn = async (d, e) => {
   const on = e.checked;
   try { await api('PUT', 'admin/weeks', { on }); } catch (x) { e.checked = !on; throw x; }
-  S.cfg = await api('GET', 'public/config'); toast(on ? 'Kalenderwochen eingeschaltet' : 'Kalenderwochen ausgeschaltet');
+  $('#wkSet').hidden = !on; S.cfg = await api('GET', 'public/config'); toast(on ? 'Kalenderwochen eingeschaltet' : 'Kalenderwochen ausgeschaltet');
 };
 A.guestsOn = async (d, e) => {
   const on = e.checked;
