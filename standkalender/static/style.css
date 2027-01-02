@@ -237,3 +237,21 @@ body:has(dialog[open]) #tip{display:none}
 .sts small{display:none}.sts input[data-sub]{appearance:none;box-sizing:border-box;padding:0;border:0;width:22px;height:22px;min-height:0;border-radius:3px;background:linear-gradient(var(--bg),var(--bg)) center/12px 3px no-repeat var(--mut)}.sts input[data-sub]+span small{display:block}
 /* Training, das an einem Tag ausfällt */
 .trx{color:var(--red);font-weight:600;margin-top:8px}.tro summary small{display:block;padding-left:18px;font-weight:600}.tro small.bad{color:var(--red)}.tro>div{display:grid;gap:12px;padding:10px 0 0 18px}.trg{border-left:3px solid var(--red);padding-left:12px}
+:root{--load:light-dark(#1f7391,#5fc0dd);--brim:#e5484d}
+/* Auslastungsbalken und Ecken: --lh Stärke, --rb Tageskästchen, --rs Statusfelder */
+.g .m u{height:var(--lh,5px);border-radius:99px}.g .m u u{background:var(--load)}.g .m u u.brim{background:var(--brim)}
+.g{--gr:var(--rb,12px)}.d.trd{border-radius:min(2*var(--rb,12px),var(--rb,12px) + 2px)}
+.g.trd{background:none;isolation:isolate}.g.trd::before{content:"";position:absolute;inset:1px;border-radius:var(--gr);background:var(--k);z-index:-1;pointer-events:none}
+.badge{border-radius:min(2*var(--rs,9px),var(--rs,9px) + 3px)}
+@media(min-width:761px){.g .st,.g .pp,.pp.rp,.aw s{border-radius:var(--rs,9px)}}
+@media(max-width:760px){.g{--gr:calc(var(--rb,12px)*.75)}.lns b{border-radius:min(4px,var(--rs,9px))}}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;align-items:end}.nums label[hidden]{display:none}
+@media(max-width:760px){.nums{grid-template-columns:1fr 1fr}}
+.clr{grid-template-columns:1.2fr 1fr 1fr auto}.oc{place-items:center}.fl{display:flex;flex-wrap:wrap;gap:6px 18px}.fl span{display:flex;align-items:center;gap:8px}.fl input{pointer-events:none;flex:none}
+:is(.oc,.fl) input[data-sub]{appearance:none;box-sizing:border-box;padding:0;border:0;width:22px;height:22px;min-height:0;border-radius:3px;background:linear-gradient(var(--bg),var(--bg)) center/12px 3px no-repeat var(--mut)}
+@media(max-width:760px){.clr{grid-template-columns:1.4fr 1fr 1fr 58px}}
+.clr.lc,.clr.lc:is(*){grid-template-columns:1.4fr 1fr 1fr}
+.prev{color:var(--ink)}.mini{grid-template-columns:repeat(3,1fr)!important;margin-top:12px}.mini .g{min-height:78px}#lprev .mini{margin-top:0}
+/* Beide Trainingsarten am selben Tag, eine davon nur als Rand: gefüllte Hälfte im runden Rahmen */
+.o-training:not(.o-youth) .g.both::before{--h:linear-gradient(90deg,transparent 50%,var(--yt) 50%)}.o-youth:not(.o-training) .g.both::before{--h:linear-gradient(90deg,var(--tr) 50%,transparent 50%)}
+:is(.o-training:not(.o-youth),.o-youth:not(.o-training)) .g.both::before{inset:1px;border-radius:var(--gr);padding:0;mask:none;border:var(--ow) solid transparent;background:var(--h) padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}

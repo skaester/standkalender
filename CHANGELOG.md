@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.42.0
+- Neue Seite „Darstellung“ für Administratoren: Farben und Texte, Auslastung, Logo, Zeichen für Feiertage und Kalenderwochen
+- Auslastung der Stände lässt sich ganz ausblenden, Stärke und Farben des Balkens sind einstellbar
+- Radius der Ecken einstellbar, getrennt für Tageskästchen und Statusfelder
+- Je Farbe ein Kästchen für die Füllung: Haken = gefüllt, Strich = schraffiert, leer = nur Rand
+- Zahlenfelder statt Schieber
+- Offene Kalender laden sich nach einem Update von selbst neu
+
 ## 1.41.1
 - Ein grauer Haken wird wieder blau, wenn auf dem Stand an dem Wochentag kein Training mehr geplant ist. Bisher war der Stand dann nie buchbar
 

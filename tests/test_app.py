@@ -1497,17 +1497,18 @@ def test_training_days():
 
 def test_outline():
     a = user()
-    assert C().api("GET", "public/config")["outline"] == {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7}
-    good = {"on": ["youth", "free"], "width": 6, "vacation": 10, "hatch": ["training", "full"], "join": False, "phone": False, "line": 4, "gap": 14}
+    assert C().api("GET", "public/config")["outline"] == {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9}
+    good = {"on": ["youth", "free"], "width": 6, "vacation": 10, "hatch": ["training", "full"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12}
     user("u@example.org", "user").api("PUT", "admin/outline", good, 403)
     for bad in ({"on": ["vacation"]}, {"on": "free"}, {"on": [[]]}, {"width": 0}, {"width": 7}, {"vacation": 1}, {"vacation": 11}, {"width": "3"},
                 {"hatch": ["vacation"]}, {"hatch": None}, {"hatch": ["free"]}, {"join": 1}, {"join": None}, {"phone": 1},
-                {"line": 0}, {"line": 5}, {"gap": 2}, {"gap": 15}, {"gap": "7"}):
+                {"line": 0}, {"line": 5}, {"gap": 2}, {"gap": 15}, {"gap": "7"},
+                {"bar": 1}, {"bar": 13}, {"radius": -1}, {"radius": 25}, {"pill": 13}, {"pill": None}):
         a.api("PUT", "admin/outline", good | bad, 400)
     a.api("PUT", "admin/outline", good)
-    assert C().api("GET", "public/config")["outline"] == {"on": ["free", "youth"], "width": 6, "vacation": 10, "hatch": ["full", "training"], "join": False, "phone": False, "line": 4, "gap": 14}
+    assert C().api("GET", "public/config")["outline"] == {"on": ["free", "youth"], "width": 6, "vacation": 10, "hatch": ["full", "training"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12}
     db.put("outline", {"on": ["free"], "width": 2, "vacation": 4})  # Stand vor 1.38, etwa aus einem alten Backup
-    assert C().api("GET", "public/config")["outline"] == {"on": ["free"], "width": 2, "vacation": 4, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7}
+    assert C().api("GET", "public/config")["outline"] == {"on": ["free"], "width": 2, "vacation": 4, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9}
 
 
 def test_training_off():
@@ -1586,3 +1587,22 @@ def test_grey_needs_training():
         C().api("POST", "public/requests", req(day))
     a.api("PUT", "admin/training", {"kind": "training", "days": week(True)})  # jetzt läuft dort das öffentliche Schießen
     assert grey() == [1] and pub(day) == "closed"
+
+
+def test_hide_load():
+    """Auslastung ausblenden: Betrachter bekommen keine Zahlen mehr, der Status bleibt."""
+    a, day = user(), monday()
+    v, u = user("v@example.org", "viewer"), user("u@example.org", "user")
+    a.api("PUT", "admin/stands", {"stands": [{"id": 1, "name": "Stand 1", "active": True, "capacity": 4}]})
+    a.api("POST", "events", ev(day, persons=4))
+    info = lambda c: c.api("GET", f"calendar?month={day:%Y-%m}")["days"]["1"][str(day)]
+    assert C().api("GET", "public/config")["load"] is True and info(v)["cap"] == 4
+    u.api("PUT", "admin/load", {"on": False}, 403)
+    a.api("PUT", "admin/load", {"on": False})
+    assert C().api("GET", "public/config")["load"] is False
+    assert (info(v)["status"], info(v)["cap"], info(v)["used"]) == ("full", None, 0) and info(u)["cap"] == 4 and pub(day) == "full"
+    a.api("PUT", "admin/load", {"on": True})
+    assert info(v)["used"] == 4
+    c = {m: {k: "#112233" for k in ("free", "partial", "full", "vacation", "closed", "training", "youth", "load", "brim")} for m in ("light", "dark")}
+    a.api("PUT", "admin/colors", {"colors": c})
+    assert C().api("GET", "public/config")["colors"]["dark"]["brim"] == "#112233" and C().api("GET", "public/config")["version"]

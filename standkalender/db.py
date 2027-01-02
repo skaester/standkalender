@@ -39,7 +39,7 @@ CREATE TABLE outbox(id INTEGER PRIMARY KEY, rcpt TEXT NOT NULL, subject TEXT NOT
 DAY = {"open": True, "from": "09:00", "to": "19:00"}
 DEFAULTS = {
     "org": "Standkalender",
-    "outline": {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7},  # Farben nur als Rand, dessen Stärke und die des Urlaubsbalkens in Pixeln, schraffierte Farben (auch auf dem Handy, Stärke und Abstand der Linien), gleichen Status benachbarter Tage verbinden
+    "outline": {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9},  # Farben nur als Rand, dessen Stärke und die des Urlaubsbalkens in Pixeln, schraffierte Farben (auch auf dem Handy, Stärke und Abstand der Linien), gleichen Status benachbarter Tage verbinden
     "colors": None,  # None = Standardfarben aus style.css
     "labels": {},  # eigene Bezeichnungen der Status, was fehlt, heißt wie in STATUS_NAMES
     "hours": [dict(DAY) for _ in range(7)],
@@ -55,6 +55,7 @@ DEFAULTS = {
     "guest_training": True,  # Gäste sehen das öffentliche Schießen
     "guest_youth": True,  # Gäste sehen das Jugendtraining
     "own_events": True,  # eigene Termine neben Anfragen und Status
+    "show_load": True,  # Auslastung der Stände anzeigen
     "weeks": False,  # Kalenderwochen in beiden Kalendern
     "holiday_state": "",  # Bundesland, leer = keine Feiertage
     "holiday_mark": {"shape": "cross", "color": "#3b82f6", "size": 100},  # Zeichen am Datum, Größe in Prozent

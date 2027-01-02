@@ -415,7 +415,7 @@ def public_config():
     guests = bool(booking or guest_training())
     return ok(org=db.get("org"), guests=guests, booking=booking, stands=stands_public() if guests else [], hours=events.hours() if booking else [],
               hours_name=db.get("hours_name") if booking else "", today=today.isoformat(),
-              first=first_day().isoformat(), colors=db.get("colors"), outline={"hatch": [], "join": True, "phone": True, "line": 2, "gap": 7} | db.get("outline"), labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
+              first=first_day().isoformat(), colors=db.get("colors"), outline=db.DEFAULTS["outline"] | db.get("outline"), load=db.get("show_load"), version=VERSION, labels=db.get("labels"), weeks=db.get("weeks"), holiday_mark=db.get("holiday_mark"), logos=db.get("logos"),
               last=(today + dt.timedelta(days=db.get("max_days"))).isoformat(), imprint=db.get("imprint"),
               privacy=db.get("privacy") or default_privacy())
 
@@ -882,7 +882,8 @@ def calendar():
 def viewer_days(all_days):
     """Tage für Betrachter: ohne interne Bezeichnungen von Schließzeiten und ohne Hinweis auf Abwesenheiten."""
     public = {c["title"] for c in db.all("SELECT title FROM closures WHERE public=1")}
-    return {sid: {d: x | {"nobody": False, "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")}
+    hide = {} if db.get("show_load") else {"cap": None, "used": 0, "real": 0, "extra": 0}  # Auslastung ausgeblendet
+    return {sid: {d: x | {"nobody": False, "closure": x["closure"] and (x["closure"] if x["holiday"] or x["closure"] in public else "Schließzeit")} | hide
                   for d, x in days.items()} for sid, days in all_days.items()}
 
 
@@ -1805,6 +1806,13 @@ def save_own_events():
     return ok()
 
 
+@app.put("/api/admin/load")
+@need("admin")
+def save_load():
+    db.put("show_load", body().get("on") is True)
+    return ok()
+
+
 @app.put("/api/admin/weeks")
 @need("admin")
 def save_weeks():
@@ -1901,8 +1909,8 @@ def save_colors():
     c = body().get("colors")
     if c is not None:
         try:
-            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation", "closed", "training", "youth")
-                     if s in c[m] or s not in ("closed", "training", "youth")} for m in ("light", "dark")}
+            c = {m: {s: c[m][s].lower() for s in ("free", "partial", "full", "vacation", "closed", "training", "youth", "load", "brim")
+                     if s in c[m] or s not in ("closed", "training", "youth", "load", "brim")} for m in ("light", "dark")}
             assert all(re.fullmatch(r"#[0-9a-f]{6}", v) for m in c.values() for v in m.values())
         except (AssertionError, AttributeError, KeyError, TypeError):
             raise Err("Ungültige Farbe.") from None
@@ -1924,7 +1932,9 @@ def save_outline():
         raise Err("Ungültige Auswahl.")
     db.put("outline", {"on": [k for k in kinds if k in d["on"]], "width": number(d, "width", 1, 6, "Stärke"),
                        "vacation": number(d, "vacation", 2, 10, "Stärke"), "hatch": [k for k in kinds if k in d["hatch"]], "join": d["join"], "phone": d["phone"],
-                       "line": number(d, "line", 1, 4, "Stärke der Schraffur"), "gap": number(d, "gap", 3, 14, "Abstand der Schraffur")})
+                       "line": number(d, "line", 1, 4, "Stärke der Schraffur"), "gap": number(d, "gap", 3, 14, "Abstand der Schraffur"),
+                       "bar": number(d, "bar", 2, 12, "Stärke des Balkens"), "radius": number(d, "radius", 0, 24, "Ecken der Tageskästchen"),
+                       "pill": number(d, "pill", 0, 12, "Ecken der Statusfelder")})
     return ok()
 
 
