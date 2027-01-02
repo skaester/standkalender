@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.43.0
+- Die Kopfzeile bleibt beim Scrollen oben, die Reiter laufen mit
+- Neuer Knopf „Zum Kalender“ neben „Abmelden“
+- Tage mit öffentlichem Schießen und Jugendtraining lassen sich vertikal, horizontal oder diagonal teilen
+
 ## 1.42.0
 - Neue Seite „Darstellung“ für Administratoren: Farben und Texte, Auslastung, Logo, Zeichen für Feiertage und Kalenderwochen
 - Auslastung der Stände lässt sich ganz ausblenden, Stärke und Farben des Balkens sind einstellbar

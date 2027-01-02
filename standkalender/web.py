@@ -1928,13 +1928,13 @@ def save_outline():
             raise Err("Ungültige Auswahl.")
     if set(d["on"]) & set(d["hatch"]):
         raise Err("Bitte je Farbe nur eins wählen: Nur Rand oder Schraffiert.")
-    if not isinstance(d.get("join"), bool) or not isinstance(d.get("phone"), bool):
+    if not isinstance(d.get("join"), bool) or not isinstance(d.get("phone"), bool) or d.get("split") not in ("v", "h", "d"):
         raise Err("Ungültige Auswahl.")
     db.put("outline", {"on": [k for k in kinds if k in d["on"]], "width": number(d, "width", 1, 6, "Stärke"),
                        "vacation": number(d, "vacation", 2, 10, "Stärke"), "hatch": [k for k in kinds if k in d["hatch"]], "join": d["join"], "phone": d["phone"],
                        "line": number(d, "line", 1, 4, "Stärke der Schraffur"), "gap": number(d, "gap", 3, 14, "Abstand der Schraffur"),
                        "bar": number(d, "bar", 2, 12, "Stärke des Balkens"), "radius": number(d, "radius", 0, 24, "Ecken der Tageskästchen"),
-                       "pill": number(d, "pill", 0, 12, "Ecken der Statusfelder")})
+                       "pill": number(d, "pill", 0, 12, "Ecken der Statusfelder"), "split": d["split"]})
     return ok()
 
 

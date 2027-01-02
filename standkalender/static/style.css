@@ -123,7 +123,7 @@ summary{cursor:pointer;font-weight:650;color:var(--teal);padding:6px 0}details f
 .pub{grid-template-columns:1fr;gap:28px;padding:22px 20px}.foot{padding:8px 20px 32px}.login{padding:40px 20px}.top{padding:16px 20px}.seg.th{display:none}
 .cal{--c:clamp(38px,12vw,56px);row-gap:8px}.d{font-size:19px}h1{font-size:29px}
 .app{display:block}.side{padding:14px 12px 10px}.side h1{padding:4px 8px 10px}.side nav{flex-direction:row;overflow-x:auto}.side a{padding:9px 12px;flex:none}.side a svg{display:none}.side .me{display:none}
-.main{padding:20px 16px}.g{min-height:62px;padding:6px}.g .st{font-size:0;padding:0;height:8px;width:100%;margin-top:6px}.g .st.closed{visibility:hidden}.g .m{font-size:0}.inf{display:flex;gap:4px;margin-top:5px}.pp.plain,.pp svg{display:none}.g .pp{font-size:0;width:9px;height:9px;border-radius:50%;margin:0;background:currentColor}.g .pp.nt{width:14px;height:14px;border-radius:0;background:none;margin-top:-2px}.g .pp.nt svg{display:block;width:14px;height:14px}.side{position:relative}.side h1{padding-right:52px}.side .lgo{display:grid;position:absolute;top:10px;right:8px;color:inherit;background:#ffffff24;width:42px;height:42px}.bar>.lgo{display:none}.wdg span{padding-left:4px}.aw{gap:2px;padding-top:5px;font-size:0}.aw s{padding:0;width:14px;height:4px;border-radius:2px;background:var(--u);flex:none}
+.main{padding:20px 16px}.g{min-height:62px;padding:6px}.g .st{font-size:0;padding:0;height:8px;width:100%;margin-top:6px}.g .st.closed{visibility:hidden}.g .m{font-size:0}.inf{display:flex;gap:4px;margin-top:5px}.pp.plain,.pp svg{display:none}.g .pp{font-size:0;width:9px;height:9px;border-radius:50%;margin:0;background:currentColor}.g .pp.nt{width:14px;height:14px;border-radius:0;background:none;margin-top:-2px}.g .pp.nt svg{display:block;width:14px;height:14px}.side .lgo{display:grid;color:inherit;background:#ffffff24;width:42px;height:42px}.bar>.lgo{display:none}.wdg span{padding-left:4px}.aw{gap:2px;padding-top:5px;font-size:0}.aw s{padding:0;width:14px;height:4px;border-radius:2px;background:var(--u);flex:none}
 .sr{grid-template-columns:44px 44px 1fr 44px}.sr input[data-name]{grid-row:1;grid-column:1/-1}.cap{grid-column:1/-1}
 .hr{grid-template-columns:1fr 1fr}.hr label:first-child{grid-column:1/-1}
 }
@@ -178,7 +178,7 @@ main .cal,main .grid{touch-action:pan-y pinch-zoom}.pub,.main{overflow-x:clip}.d
 @media(max-width:760px){.duo{display:none}}
 .g .du.tight .st{white-space:normal;line-height:1.25}
 body:has(dialog[open]) #tip{display:none}
-:root{--tr:light-dark(#e6defc,#35295c);--yt:light-dark(#fde0b8,#57391a)}.k-tr{--k:var(--tr);--kt:var(--tr-t,var(--ink))}.k-yt{--k:var(--yt);--kt:var(--yt-t,var(--ink))}.both{--k:linear-gradient(90deg,var(--tr) 50%,var(--yt) 50%);--kt:var(--tr-t,var(--ink))}
+:root{--tr:light-dark(#e6defc,#35295c);--yt:light-dark(#fde0b8,#57391a)}.k-tr{--k:var(--tr);--kt:var(--tr-t,var(--ink))}.k-yt{--k:var(--yt);--kt:var(--yt-t,var(--ink))}.both{--k:linear-gradient(var(--sd,90deg),var(--tr) 50%,var(--yt) 50%);--kt:var(--tr-t,var(--ink));--k2:var(--yt-t,var(--ink))}
 .g.trd{background:var(--k)}.g.trd .hd b,.g.trd .m,.g.trd .hol{color:var(--kt)}.g.trd.idle .hd b{opacity:1}.g.trd .st.closed{background:linear-gradient(var(--cl,transparent),var(--cl,transparent)),var(--bg);color:var(--cl-t,var(--ink))}
 .d.trd{isolation:isolate;background:var(--k);border-radius:14px}.d.trd.closed:not(.past){color:var(--kt)}
 .trl{background:var(--k);color:var(--kt);border-radius:10px;padding:8px 12px;margin-top:10px}.trl+.trl{margin-top:6px}.trl+.nms{margin-top:8px}.trn{background:var(--soft);border-radius:12px;padding:12px 16px;display:grid;gap:10px}
@@ -198,13 +198,13 @@ body:has(dialog[open]) #tip{display:none}
 .o-training .k-tr:not(.trl){background:none;--kt:var(--ink)}.o-training .leg [data-k=training]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
 .o-youth .k-yt:not(.trl){background:none;--kt:var(--ink)}.o-youth .leg [data-k=youth]{background:none;box-shadow:inset 0 0 0 min(var(--ow),4px) var(--k)}
 .trd{position:relative}.trd:where(.o-training .k-tr,.o-youth .k-yt,.o-training .both,.o-youth .both)::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:var(--ow);background:var(--k);pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
-.o-training .both{background:linear-gradient(90deg,transparent 50%,var(--yt) 50%);--kt:var(--ink)}.o-youth .both{background:linear-gradient(90deg,var(--tr) 50%,transparent 50%)}.o-training.o-youth .both{background:none}
+.o-training .both{--kt:var(--ink)}.o-youth .both{--k2:var(--ink)}
 /* Mit Trainingsrahmen sind alle Statusfelder etwas kleiner, damit sie hineinpassen und sich über Tage hinweg verbinden lassen. Der Rahmen liegt darunter. */
 .d{--hs:max(0px,calc(50% - var(--c)/2))}.d.trd::before{z-index:-2}:is(.o-training,.o-youth) .d{--hs:max(0px,calc(50% - var(--in)/2));--in:calc(var(--c) - 2*var(--ow) - 6px)}
 :is(.o-training,.o-youth) .d i{inset-block:calc((var(--c) - var(--in))/2)}:is(.o-training,.o-youth) .d.s i{left:var(--hs)}:is(.o-training,.o-youth) .d.e i{right:var(--hs)}
 :is(.o-training,.o-youth) .d span{width:var(--in);height:var(--in);margin:calc(50% - var(--in)/2) auto;margin-block:calc((var(--c) - var(--in))/2)}
-/* Rahmen im internen Kalender mit runden Ecken. Ist nur eine Hälfte gefüllt, bleibt der Rahmen eckig wie die Füllung. */
-.g{--gr:12px}.g.trd::before{inset:1px;border-radius:var(--gr)}:is(.o-training:not(.o-youth),.o-youth:not(.o-training)) .g.both::before{inset:0;border-radius:0}
+/* Rahmen im internen Kalender mit runden Ecken. */
+.g{--gr:12px}.g.trd::before{inset:1px;border-radius:var(--gr)}
 @media(max-width:760px){.g{--gr:9px}}
 /* Der Inhalt hält rundum Abstand zum Rahmen und rückt nach innen, wenn dieser breiter wird. */
 @media(min-width:761px) and (max-width:1500px){.grid .g,.grid.kw .g{padding-inline:6px}}
@@ -224,14 +224,11 @@ body:has(dialog[open]) #tip{display:none}
 .o-closed:not(.h-closed) .g.trd .st.closed{background:var(--bg)}
 .h-training .k-tr:not(.trl){--f:repeating-linear-gradient(-45deg,var(--k) 0 var(--hw),transparent var(--hw) calc(var(--hw) + var(--hg)));background:var(--f);--kt:var(--ink)}.h-training .leg [data-k=training]{background:repeating-linear-gradient(-45deg,var(--k) 0 min(var(--hw),2px),transparent min(var(--hw),2px) calc(min(var(--hw),2px) + .4*var(--hg)))}
 .h-youth .k-yt:not(.trl){--f:repeating-linear-gradient(-45deg,var(--k) 0 var(--hw),transparent var(--hw) calc(var(--hw) + var(--hg)));background:var(--f);--kt:var(--ink)}.h-youth .leg [data-k=youth]{background:repeating-linear-gradient(-45deg,var(--k) 0 min(var(--hw),2px),transparent min(var(--hw),2px) calc(min(var(--hw),2px) + .4*var(--hg)))}
-.both{--f1:linear-gradient(var(--tr),var(--tr));--f2:linear-gradient(var(--yt),var(--yt))}.o-training .both{--f1:linear-gradient(transparent,transparent)}.o-youth .both{--f2:linear-gradient(transparent,transparent)}
-.h-training .both{--f1:repeating-linear-gradient(-45deg,var(--tr) 0 var(--hw),transparent var(--hw) calc(var(--hw) + var(--hg)))}.h-youth .both{--f2:repeating-linear-gradient(-45deg,var(--yt) 0 var(--hw),transparent var(--hw) calc(var(--hw) + var(--hg)))}
-:is(.h-training,.h-youth) .trd.both{background:var(--f1) left/50% 100% no-repeat,var(--f2) right/50% 100% no-repeat;--kt:var(--ink)}
+:is(.h-training,.h-youth) .both{--kt:var(--ink);--k2:var(--ink)}
 :is(.h-training .k-tr,.h-youth .k-yt,:is(.h-training,.h-youth) .both):is(.g,.d.closed){text-shadow:var(--seam)}:is(.h-training .k-tr,.h-youth .k-yt,:is(.h-training,.h-youth) .both) :is(.st,.pp,.aw s,.nm){text-shadow:none}
 /* Mit Rand und Schraffur zeichnet der Rahmen im internen Kalender auch die Linien, sonst stünden sie an den runden Ecken über. */
-.g.trd:is(.o-training.h-training .k-tr,.o-youth.h-youth .k-yt,.o-training:is(.h-training,.h-youth) .both,.o-youth:is(.h-training,.h-youth) .both){background:none;isolation:isolate}
-.g.trd:is(.o-training.h-training .k-tr,.o-youth.h-youth .k-yt,.o-training:is(.h-training,.h-youth) .both,.o-youth:is(.h-training,.h-youth) .both)::before{z-index:-1;padding:0;mask:none;border:var(--ow) solid transparent;border-radius:var(--gr);inset:1px;background:var(--f) padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
-.g.trd.both:is(.o-training:is(.h-training,.h-youth) .both,.o-youth:is(.h-training,.h-youth) .both)::before{background:var(--f1) left/50% 100% no-repeat padding-box,var(--f2) right/50% 100% no-repeat padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
+.g.trd:is(.o-training.h-training .k-tr,.o-youth.h-youth .k-yt){background:none;isolation:isolate}
+.g.trd:is(.o-training.h-training .k-tr,.o-youth.h-youth .k-yt)::before{z-index:-1;padding:0;mask:none;border:var(--ow) solid transparent;border-radius:var(--gr);inset:1px;background:var(--f) padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
 #phl[hidden]{display:none}
 /* Dritter Zustand der buchbaren Stände: grau */
 .sts small{display:none}.sts input[data-sub]{appearance:none;box-sizing:border-box;padding:0;border:0;width:22px;height:22px;min-height:0;border-radius:3px;background:linear-gradient(var(--bg),var(--bg)) center/12px 3px no-repeat var(--mut)}.sts input[data-sub]+span small{display:block}
@@ -252,6 +249,12 @@ body:has(dialog[open]) #tip{display:none}
 @media(max-width:760px){.clr{grid-template-columns:1.4fr 1fr 1fr 58px}}
 .clr.lc,.clr.lc:is(*){grid-template-columns:1.4fr 1fr 1fr}
 .prev{color:var(--ink)}.mini{grid-template-columns:repeat(3,1fr)!important;margin-top:12px}.mini .g{min-height:78px}#lprev .mini{margin-top:0}
-/* Beide Trainingsarten am selben Tag, eine davon nur als Rand: gefüllte Hälfte im runden Rahmen */
-.o-training:not(.o-youth) .g.both::before{--h:linear-gradient(90deg,transparent 50%,var(--yt) 50%)}.o-youth:not(.o-training) .g.both::before{--h:linear-gradient(90deg,var(--tr) 50%,transparent 50%)}
-:is(.o-training:not(.o-youth),.o-youth:not(.o-training)) .g.both::before{inset:1px;border-radius:var(--gr);padding:0;mask:none;border:var(--ow) solid transparent;background:var(--h) padding-box,linear-gradient(var(--bg),var(--bg)) padding-box,var(--k) border-box}
+/* Beide Trainingsarten am selben Tag. --sd: Richtung der Teilung, --a und --b: die Hälften, gefüllt, leer oder mit den Linien der Schraffur darunter */
+.both{--a:var(--tr);--b:var(--yt);--f:linear-gradient(var(--sd,90deg),var(--a) 50%,var(--b) 50%)}.o-training .both{--a:var(--bg)}.o-youth .both{--b:var(--bg)}.h-training .both{--a:transparent}.h-youth .both{--b:transparent}
+.both{--gp:repeating-linear-gradient(-45deg,transparent 0 var(--hw,2px),var(--bg) var(--hw,2px) calc(var(--hw,2px) + var(--hg,7px)))}.d.both{background:var(--f),var(--gp),var(--k)}
+.g.trd.both::before{padding:0;mask:none;background:var(--f) border-box padding-box,var(--gp) padding-box,var(--k) border-box}:is(.o-training,.o-youth) .g.trd.both::before{border:var(--ow) solid transparent}
+.low .g.trd.both :is(.m,.hol){color:var(--k2)}
+/* Kopfzeile bleibt beim Scrollen oben, die Reiter auf dem Handy laufen mit. */
+html{scroll-padding-top:80px}.top{position:sticky;top:0;z-index:5;background:var(--bg)}
+@media(min-width:761px){.bar{position:sticky;top:0;z-index:5;background:var(--bg);margin:-14px -12px -14px;padding:14px 12px}}
+@media(max-width:760px){.side{display:contents}.hdr{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:10px 8px 8px 20px;background:light-dark(#123f50,#0a1113);color:#eaf6f8}.hdr h1{flex:1;min-width:0;padding:0}.side nav{display:flex;gap:4px;padding:4px 12px 10px;background:light-dark(#123f50,#0a1113);color:#eaf6f8}}

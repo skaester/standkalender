@@ -1497,18 +1497,18 @@ def test_training_days():
 
 def test_outline():
     a = user()
-    assert C().api("GET", "public/config")["outline"] == {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9}
-    good = {"on": ["youth", "free"], "width": 6, "vacation": 10, "hatch": ["training", "full"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12}
+    assert C().api("GET", "public/config")["outline"] == {"on": [], "width": 3, "vacation": 5, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9, "split": "v"}
+    good = {"on": ["youth", "free"], "width": 6, "vacation": 10, "hatch": ["training", "full"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12, "split": "d"}
     user("u@example.org", "user").api("PUT", "admin/outline", good, 403)
     for bad in ({"on": ["vacation"]}, {"on": "free"}, {"on": [[]]}, {"width": 0}, {"width": 7}, {"vacation": 1}, {"vacation": 11}, {"width": "3"},
                 {"hatch": ["vacation"]}, {"hatch": None}, {"hatch": ["free"]}, {"join": 1}, {"join": None}, {"phone": 1},
                 {"line": 0}, {"line": 5}, {"gap": 2}, {"gap": 15}, {"gap": "7"},
-                {"bar": 1}, {"bar": 13}, {"radius": -1}, {"radius": 25}, {"pill": 13}, {"pill": None}):
+                {"bar": 1}, {"bar": 13}, {"radius": -1}, {"radius": 25}, {"pill": 13}, {"pill": None}, {"split": "x"}, {"split": None}):
         a.api("PUT", "admin/outline", good | bad, 400)
     a.api("PUT", "admin/outline", good)
-    assert C().api("GET", "public/config")["outline"] == {"on": ["free", "youth"], "width": 6, "vacation": 10, "hatch": ["full", "training"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12}
+    assert C().api("GET", "public/config")["outline"] == {"on": ["free", "youth"], "width": 6, "vacation": 10, "hatch": ["full", "training"], "join": False, "phone": False, "line": 4, "gap": 14, "bar": 12, "radius": 0, "pill": 12, "split": "d"}
     db.put("outline", {"on": ["free"], "width": 2, "vacation": 4})  # Stand vor 1.38, etwa aus einem alten Backup
-    assert C().api("GET", "public/config")["outline"] == {"on": ["free"], "width": 2, "vacation": 4, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9}
+    assert C().api("GET", "public/config")["outline"] == {"on": ["free"], "width": 2, "vacation": 4, "hatch": [], "join": True, "phone": True, "line": 2, "gap": 7, "bar": 5, "radius": 12, "pill": 9, "split": "v"}
 
 
 def test_training_off():
